@@ -99,7 +99,7 @@ function preflight(set: ExportSet, machineTz: string): void {
 }
 
 // ไฟล์รายงานต้องอยู่นอก repo หรือในที่ที่ .gitignore กันไว้ (ทั้ง .json และ .txt ที่คู่กัน) — กันรายงานหลุดขึ้น repo สาธารณะ
-function reportPathProblem(reportPath: string, git: string): string | null {
+export function reportPathProblem(reportPath: string, git: string): string | null {
   const abs = path.resolve(reportPath);
   const dir = path.dirname(abs);
   if (!existsSync(dir)) return null; // เขียนไม่ได้อยู่แล้ว (ล้มตอนเขียน)
@@ -122,7 +122,7 @@ function reportPathProblem(reportPath: string, git: string): string | null {
 }
 
 // ---------- เขียนฐาน ----------
-interface Col { name: string; cast?: string }
+export interface Col { name: string; cast?: string }
 async function insertMany(tx: Queryable, table: string, cols: Col[], rows: unknown[][], returning?: string): Promise<Record<string, unknown>[]> {
   const out: Record<string, unknown>[] = [];
   const size = Math.max(1, Math.floor(30000 / cols.length)); // จำกัดจำนวนพารามิเตอร์ต่อคำสั่ง
@@ -139,14 +139,14 @@ const PCT = (n: string): Col => ({ name: n, cast: "numeric" });
 const DATE = (n: string): Col => ({ name: n, cast: "date" });
 const TS = (n: string): Col => ({ name: n, cast: "timestamptz" });
 const LOTS_DATES = (p: string): Col[] => [PCT(`${p}_pct`), DATE(`${p}_expiry`), { name: `${p}_lot` }, TS(`${p}_changed_at`)];
-const STATUS_COLS: Col[] = [
+export const STATUS_COLS: Col[] = [
   { name: "ward_id" }, TS("updated_at"), { name: "worker" }, ...LOTS_DATES("reagent"), ...LOTS_DATES("wash"), ...LOTS_DATES("qc"),
   { name: "comment" }, { name: "deprotein" }, { name: "condition" }, { name: "waste" },
   { name: "service_reagent_changed" }, { name: "service_wash_changed" }, { name: "service_qc_changed" },
   { name: "service_visit" }, { name: "service_company" }, { name: "service_technician" }, { name: "service_work" }, { name: "service_pm_performed" },
 ];
 const STATUS_FIELDS = STATUS_COLS.slice(1).map((c) => c.name);
-const AUDIT_COLS: Col[] = [
+export const AUDIT_COLS: Col[] = [
   { name: "id" }, { name: "ward_id" }, TS("occurred_at"), { name: "worker" }, { name: "actor_username" }, { name: "actor_name" }, { name: "actor_user_id" },
   { name: "event_types", cast: "text[]" }, { name: "changes", cast: "jsonb" }, { name: "schema_version" }, { name: "is_legacy" }, { name: "source" }, { name: "sheet_row_number" },
   ...LOTS_DATES("reagent"), ...LOTS_DATES("wash"), ...LOTS_DATES("qc"),
