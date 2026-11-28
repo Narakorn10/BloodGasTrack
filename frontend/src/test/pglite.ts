@@ -1,0 +1,47 @@
+// ตัวช่วยเทสต์ฐานข้อมูล: Postgres ในหน่วยความจำ (PGlite) ไม่ต่อ Neon หรือเครือข่ายใด ๆ
+// ข้อมูลในเทสต์เป็นข้อมูลสมมติทั้งหมด
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { PGlite } from "@electric-sql/pglite";
+
+export const MIGRATIONS_DIR = fileURLToPath(new URL("../../db/migrations/", import.meta.url));
+
+export function readMigration(name: string): string {
+  return readFileSync(`${MIGRATIONS_DIR}${name}`, "utf8");
+}
+
+export async function applyMigration(db: PGlite, name: string): Promise<void> {
+  await db.exec(readMigration(name));
+}
+
+// ฐานข้อมูลว่าง (ยังไม่รัน migration)
+export function newEmptyDb(): PGlite {
+  return new PGlite();
+}
+
+// ฐานข้อมูลที่รัน 0001_init.sql แล้ว
+export async function newDb(): Promise<PGlite> {
+  const db = newEmptyDb();
+  await applyMigration(db, "0001_init.sql");
+  return db;
+}
+
+// รันคำสั่งที่คาดว่าจะล้ม: คืนข้อความ error หรือ null ถ้าคำสั่งสำเร็จ
+export async function failure(db: PGlite, sql: string, params?: unknown[]): Promise<string | null> {
+  try {
+    await db.query(sql, params);
+    return null;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
+// รันคำสั่งในนามของ role แอป (สิทธิ์น้อย) แล้วคืนสิทธิ์เดิมเสมอ
+export async function asApp<T>(db: PGlite, fn: () => Promise<T>): Promise<T> {
+  await db.exec("SET ROLE bgt_app");
+  try {
+    return await fn();
+  } finally {
+    await db.exec("RESET ROLE");
+  }
+}
