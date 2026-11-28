@@ -160,6 +160,8 @@ function getSessionUser_(sessionToken) {
 }
 
 function requireSession_(sessionToken) {
+  // ฟังก์ชันสาธารณะรับได้แค่ token (ข้อความ) ที่ระบบออกให้ ไม่รับอ็อบเจ็กต์ผู้ใช้ที่ผู้เรียกส่งมาเอง
+  if (typeof sessionToken !== 'string') throw new Error('Unauthorized');
   const user = getSessionUser_(sessionToken);
   if (!user) throw new Error('Unauthorized');
   return user;
@@ -200,7 +202,11 @@ function assertWardAccess_(user, requestedWard) {
   return assignedWard;
 }
 
-function getWardDataBatch(wardName, sessionUser) {
+function getWardDataBatch(wardName, sessionToken) {
+  return getWardDataBatchForUser_(wardName, requireSession_(sessionToken));
+}
+
+function getWardDataBatchForUser_(wardName, sessionUser) {
   if (isTechnician_(sessionUser)) throw new Error('Technician users cannot view reagent records');
   const ward = assertWardAccess_(sessionUser, wardName);
   const lastRecordResult = getLastRecord_(ward);
@@ -215,7 +221,7 @@ function getWardDataBatch(wardName, sessionUser) {
   };
 }
 
-function migratePasswordsToHash() {
+function migratePasswordsToHash_() {
   const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(USERS_SHEET);
   if (!sh) return console.log('Users sheet not found');
 
@@ -350,12 +356,12 @@ function doPost(e) {
     const sessionUser = authentication ? authentication.user : null;
     let result;
     if (action === 'login') result = login(body.username, body.password);
-    else if (action === 'getWardDataBatch') result = getWardDataBatch(body.ward, sessionUser);
-    else if (action === 'getLastRecord') result = getLastRecord(body.ward, sessionUser);
-    else if (action === 'getLogs') result = getLogs(body, sessionUser);
-    else if (action === 'saveRecord') result = saveRecord(data, sessionUser);
-    else if (action === 'saveServiceReport') result = saveServiceReport(data, sessionUser);
-    else if (action === 'getWards') result = getWards(sessionUser);
+    else if (action === 'getWardDataBatch') result = getWardDataBatchForUser_(body.ward, sessionUser);
+    else if (action === 'getLastRecord') result = getLastRecordForUser_(body.ward, sessionUser);
+    else if (action === 'getLogs') result = getLogsForUser_(body, sessionUser);
+    else if (action === 'saveRecord') result = saveRecordForUser_(data, sessionUser);
+    else if (action === 'saveServiceReport') result = saveServiceReportForUser_(data, sessionUser);
+    else if (action === 'getWards') result = getWardsForUser_(sessionUser);
     else result = { success: false, message: 'Invalid Action' };
 
     if (authentication && authentication.refreshed && result && typeof result === 'object') {
@@ -380,7 +386,12 @@ function checkAuth_(u, p) {
 }
 
 function login(u, p) {
-  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(USERS_SHEET) || initSheets().ush;
+  // ชื่อผู้ใช้ว่าง รหัสไม่ใช่ข้อความ หรือรหัสว่าง (หลังตัดช่องว่าง) ไม่เทียบกับชีต
+  // รหัสต้องเป็นข้อความ: 0/false ผ่าน hashPassword_ ได้ '' ตรงกับช่องรหัสว่างในชีต; ตัดช่องว่างเฉพาะตอนเช็กว่าว่าง ไม่ตัดรหัสจริงก่อนแฮช
+  if (String(u || '').trim() === '' || typeof p !== 'string' || p.trim() === '') {
+    return { success: false, message: 'Invalid credentials' };
+  }
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(USERS_SHEET) || initSheets_().ush;
   const rows = sh.getDataRange().getValues();
   const searchU = String(u || '').trim().toLowerCase();
   const searchP = hashPassword_(p);
@@ -408,12 +419,12 @@ function login(u, p) {
   return { success: false, message: 'Invalid credentials' };
 }
 
-function getWards(sessionUser) {
-  return getWardsForUser_(sessionUser);
+function getWards(sessionToken) {
+  return getWardsForUser_(requireSession_(sessionToken));
 }
 
 function getWards_() {
-  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(WARDS_SHEET) || initSheets().wsh;
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(WARDS_SHEET) || initSheets_().wsh;
   return {
     success: true,
     wards: sh.getDataRange().getValues().slice(1).map(r => String(r[0]).trim()).filter(Boolean),
@@ -428,13 +439,17 @@ function getWardsForUser_(sessionUser) {
   return getWards_();
 }
 
-function getLastRecord(wardName, sessionUser) {
+function getLastRecord(wardName, sessionToken) {
+  return getLastRecordForUser_(wardName, requireSession_(sessionToken));
+}
+
+function getLastRecordForUser_(wardName, sessionUser) {
   if (isTechnician_(sessionUser)) throw new Error('Technician users cannot view reagent records');
   return getLastRecord_(assertWardAccess_(sessionUser, wardName));
 }
 
 function getLastRecord_(wardName) {
-  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(RECORDS_SHEET) || initSheets().rsh;
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(RECORDS_SHEET) || initSheets_().rsh;
   ensureHeaders_(sh, BASE_HEADERS.concat(PACK_DATE_HEADERS, SERVICE_HEADERS));
   const col = getColMap_(sh);
   const search = String(wardName || '').trim().toLowerCase();
@@ -457,7 +472,11 @@ function getLastRecord_(wardName) {
   return { success: true, record: null };
 }
 
-function getLogs(params, sessionUser) {
+function getLogs(params, sessionToken) {
+  return getLogsForUser_(params, requireSession_(sessionToken));
+}
+
+function getLogsForUser_(params, sessionUser) {
   const options = params || {};
   return getLogs_({
     ...options,
@@ -529,7 +548,7 @@ function matchesLogFilters_(log, options) {
 }
 
 function getLogs_(options) {
-  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(LOGS_SHEET) || initSheets().lsh;
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(LOGS_SHEET) || initSheets_().lsh;
   ensureHeaders_(sh, BASE_HEADERS.concat(PACK_DATE_HEADERS, SERVICE_HEADERS, LOG_AUDIT_HEADERS));
   const col = getColMap_(sh);
   const lastRow = sh.getLastRow();
@@ -567,7 +586,11 @@ function getLogs_(options) {
   };
 }
 
-function saveServiceReport(data, sessionUser) {
+function saveServiceReport(data, sessionToken) {
+  return saveServiceReportForUser_(data, requireSession_(sessionToken));
+}
+
+function saveServiceReportForUser_(data, sessionUser) {
   if (!isTechnician_(sessionUser)) throw new Error('Only technician users can submit service reports');
 
   const ward = assertWardAccess_(sessionUser, data && data.ward);
@@ -577,7 +600,7 @@ function saveServiceReport(data, sessionUser) {
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
-    const sheets = initSheets();
+    const sheets = initSheets_();
     const lsh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(LOGS_SHEET) || sheets.lsh;
     ensureHeaders_(lsh, BASE_HEADERS.concat(PACK_DATE_HEADERS, SERVICE_HEADERS, LOG_AUDIT_HEADERS));
     const col = getColMap_(lsh);
@@ -629,7 +652,11 @@ function saveServiceReport(data, sessionUser) {
   }
 }
 
-function saveRecord(data, sessionUser) {
+function saveRecord(data, sessionToken) {
+  return saveRecordForUser_(data, requireSession_(sessionToken));
+}
+
+function saveRecordForUser_(data, sessionUser) {
   if (isTechnician_(sessionUser)) throw new Error('Technician users can only submit service reports');
   return saveRecord_({
     ...data,
@@ -643,7 +670,7 @@ function saveRecord_(data, sessionUser) {
 
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const sheets = initSheets();
+    const sheets = initSheets_();
     const rsh = ss.getSheetByName(RECORDS_SHEET) || sheets.rsh;
     const lsh = ss.getSheetByName(LOGS_SHEET) || sheets.lsh;
     ensureHeaders_(rsh, BASE_HEADERS.concat(PACK_DATE_HEADERS, SERVICE_HEADERS));
@@ -831,7 +858,7 @@ function ensureHeaders_(sheet, requiredHeaders) {
   }
 }
 
-function initSheets() {
+function initSheets_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const rsh = ss.getSheetByName(RECORDS_SHEET) || ss.insertSheet(RECORDS_SHEET);
   const lsh = ss.getSheetByName(LOGS_SHEET) || ss.insertSheet(LOGS_SHEET);
