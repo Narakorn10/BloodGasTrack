@@ -1,0 +1,35 @@
+import type { Db } from "./db";
+import { getSessionUser, type SessionUser } from "./auth";
+import { RpcError } from "./errors";
+
+type Result = Record<string, unknown>;
+type Handler = (db: Db, user: SessionUser, body: Record<string, unknown>) => Promise<Result>;
+
+// action ที่ต้องล็อกอิน (รายการเดียวกับ authActions ใน Code.js:362)
+const AUTH_ACTIONS = new Set(["saveRecord", "saveServiceReport", "getLogs", "getLastRecord", "getWardDataBatch", "getWards"]);
+
+// handler ของแต่ละ action — เติมทีละงาน
+const handlers: Record<string, Handler> = {};
+
+const fail = (message: string): Result => ({ success: false, message });
+
+// ตอบ success:false แทนการโยน error เสมอ (HTTP 200 เหมือน Apps Script)
+export async function dispatch(db: Db, body: unknown): Promise<Result> {
+  try {
+    if (typeof body !== "object" || body === null || Array.isArray(body)) return fail("Invalid request");
+    const req = body as Record<string, unknown>;
+    const action = typeof req.action === "string" ? req.action : "";
+
+    if (!AUTH_ACTIONS.has(action)) return fail("Invalid Action");
+
+    const user = await getSessionUser(db, req.sessionToken);
+    if (!user) return fail("Unauthorized");
+    const handler = Object.hasOwn(handlers, action) ? handlers[action] : undefined;
+    if (!handler) return fail("Invalid Action");
+    return await handler(db, user, req);
+  } catch (err) {
+    if (err instanceof RpcError) return fail(err.message);
+    console.error("[rpc] unexpected error:", err instanceof Error ? err.name : typeof err);
+    return fail("Internal error");
+  }
+}
