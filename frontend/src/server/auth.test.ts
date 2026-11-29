@@ -1,0 +1,154 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { PGlite } from "@electric-sql/pglite";
+import bcrypt from "bcryptjs";
+import type { Db } from "./db";
+import { login } from "./actions/login";
+import { getSessionUser, SESSION_TTL_SECONDS } from "./auth";
+import { newServerDb } from "@/test/pglite-db";
+import { seedUser, seedWard, sha256 } from "@/test/seed";
+
+let pg: PGlite;
+let db: Db;
+const opts = { bcryptCost: 4 }; // เทสต์ใช้ cost ต่ำเพื่อให้เร็ว (ใช้งานจริง 12)
+beforeEach(async () => {
+  ({ pg, db } = await newServerDb());
+});
+afterEach(() => pg.close());
+
+const row = async (username: string) =>
+  (await db.query("SELECT password_state, password_hash, legacy_sha256 FROM users WHERE username = $1", [username])).rows[0];
+
+describe("login: ใช้รหัสเดิม (SHA-256) ได้แล้วอัปเกรดเป็น bcrypt", () => {
+  it("legacy_sha256 ล็อกอินด้วยรหัสจริงผ่าน และแถวกลายเป็น bcrypt + legacy_sha256 เป็น NULL", async () => {
+    const wid = await seedWard(db, "WardA");
+    await seedUser(db, { username: "nurse1", password: "ทดสอบ123", state: "legacy_sha256", ward: wid, role: "ward", fullName: "พยาบาลสมมติ", company: "" });
+    const res = await login(db, "nurse1", "ทดสอบ123", opts);
+    expect(res).toMatchObject({ success: true, user: { username: "nurse1", fullName: "พยาบาลสมมติ", role: "ward", ward: "WardA", company: "" } });
+    expect((res as { sessionToken: string }).sessionToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const r = await row("nurse1");
+    expect(r.password_state).toBe("bcrypt");
+    expect(r.legacy_sha256).toBeNull();
+    expect(await bcrypt.compare("ทดสอบ123", String(r.password_hash))).toBe(true);
+    // ล็อกอินครั้งถัดไปใช้ bcrypt
+    expect(await login(db, "nurse1", "ทดสอบ123", opts)).toMatchObject({ success: true });
+  });
+  it("ส่งตัวแฮช 64 ตัวมาเป็นรหัส -> ไม่ผ่าน และไม่อัปเกรดแถว (เทียบเทสต์ S2)", async () => {
+    await seedUser(db, { username: "nurse1", password: "ทดสอบ123", state: "legacy_sha256" });
+    expect(await login(db, "nurse1", sha256("ทดสอบ123"), opts)).toEqual({ success: false, message: "Invalid credentials" });
+    expect((await row("nurse1")).password_state).toBe("legacy_sha256");
+  });
+  it("รหัสผิด -> Invalid credentials ไม่อัปเกรด", async () => {
+    await seedUser(db, { username: "nurse1", password: "ถูก", state: "legacy_sha256" });
+    expect(await login(db, "nurse1", "ผิด", opts)).toEqual({ success: false, message: "Invalid credentials" });
+    expect((await row("nurse1")).password_state).toBe("legacy_sha256");
+  });
+});
+
+describe("login: ข้อความและกฎตาม Code.js:405-416", () => {
+  beforeEach(async () => {
+    await seedUser(db, { username: "nurse1", password: "pw1" });
+  });
+  it("รหัสว่าง / ช่องว่างล้วน / ไม่ใช่ string / ชื่อว่าง -> Invalid credentials", async () => {
+    for (const p of ["", "   ", 0, false, null, undefined, { a: 1 }]) {
+      expect(await login(db, "nurse1", p, opts)).toEqual({ success: false, message: "Invalid credentials" });
+    }
+    expect(await login(db, "  ", "pw1", opts)).toEqual({ success: false, message: "Invalid credentials" });
+    expect(await login(db, undefined, "pw1", opts)).toEqual({ success: false, message: "Invalid credentials" });
+  });
+  it("ไม่มีผู้ใช้นี้ -> Invalid credentials", async () => {
+    expect(await login(db, "ghost", "pw1", opts)).toEqual({ success: false, message: "Invalid credentials" });
+  });
+  it("active=false -> User account is inactive", async () => {
+    await seedUser(db, { username: "old1", password: "pw1", active: false });
+    expect(await login(db, "old1", "pw1", opts)).toEqual({ success: false, message: "User account is inactive" });
+  });
+  it("must_reset -> Password reset required", async () => {
+    await seedUser(db, { username: "new1", state: "must_reset" });
+    expect(await login(db, "new1", "anything", opts)).toEqual({ success: false, message: "Password reset required" });
+  });
+  it("ชื่อผู้ใช้ไม่สนตัวพิมพ์และช่องว่างหัวท้าย; ชื่อที่ส่งกลับเป็นชื่อที่เก็บในฐาน", async () => {
+    const res = await login(db, "  NURSE1 ", "pw1", opts);
+    expect(res).toMatchObject({ success: true, user: { username: "nurse1" } });
+  });
+  it("รหัสไม่ถูกตัดช่องว่างก่อนเทียบ (ตัดเฉพาะตอนเช็กว่าว่าง)", async () => {
+    expect(await login(db, "nurse1", " pw1", opts)).toMatchObject({ success: false });
+  });
+  it("ไม่มีรหัสหรือแฮชปรากฏในผลลัพธ์", async () => {
+    const res = JSON.stringify(await login(db, "nurse1", "pw1", opts));
+    expect(res).not.toMatch(/password|\$2[aby]\$|[0-9a-f]{64}/i);
+  });
+});
+
+describe("login: จำกัดการเดารหัส (5 ครั้งผิดใน 15 นาที)", () => {
+  beforeEach(async () => {
+    await seedUser(db, { username: "nurse1", password: "pw1" });
+  });
+  it("ผิด 5 ครั้งแล้ว ครั้งที่ 6 ถูกปฏิเสธ แม้รหัสถูก", async () => {
+    for (let i = 0; i < 5; i++) await login(db, "nurse1", "bad", opts);
+    const res = await login(db, "nurse1", "pw1", opts);
+    expect(res).toMatchObject({ success: false });
+    expect((res as { message: string }).message).toMatch(/Too many/);
+  });
+  it("ผิดแค่ 4 ครั้ง ยังล็อกอินได้ และการล็อกอินสำเร็จล้างตัวนับ", async () => {
+    for (let i = 0; i < 4; i++) await login(db, "nurse1", "bad", opts);
+    expect(await login(db, "nurse1", "pw1", opts)).toMatchObject({ success: true });
+    for (let i = 0; i < 4; i++) await login(db, "nurse1", "bad", opts);
+    expect(await login(db, "nurse1", "pw1", opts)).toMatchObject({ success: true });
+  });
+  it("ครบ 15 นาทีแล้วลองได้อีก", async () => {
+    for (let i = 0; i < 5; i++) await login(db, "nurse1", "bad", opts);
+    await db.query("UPDATE login_attempts SET attempted_at = now() - interval '16 minutes'");
+    expect(await login(db, "nurse1", "pw1", opts)).toMatchObject({ success: true });
+  });
+  it("นับแยกตามผู้ใช้ และนับชื่อที่ไม่มีอยู่จริงด้วย (ตัวพิมพ์/ช่องว่างไม่ช่วยเลี่ยง)", async () => {
+    await seedUser(db, { username: "other1", password: "pw2" });
+    for (const name of ["nurse1", " NURSE1", "Nurse1 ", "nurse1", "nurse1"]) await login(db, name, "bad", opts);
+    expect(await login(db, "other1", "pw2", opts)).toMatchObject({ success: true });
+    expect(await login(db, "nurse1", "pw1", opts)).toMatchObject({ success: false });
+  });
+});
+
+describe("session: เก็บแค่ token_sha256 อายุ 8 ชั่วโมง", () => {
+  it("SESSION_TTL_SECONDS = 8 ชั่วโมง (เท่า Code.js)", () => expect(SESSION_TTL_SECONDS).toBe(8 * 3600));
+
+  it("token ที่ออกให้ใช้ได้ ในฐานมีแต่แฮช ไม่มี token ดิบ และหมดอายุ ~8 ชม.", async () => {
+    const wid = await seedWard(db, "WardA");
+    const uid = await seedUser(db, { username: "nurse1", password: "pw1", ward: wid, role: "ward" });
+    const res = (await login(db, "nurse1", "pw1", opts)) as { sessionToken: string };
+    const user = await getSessionUser(db, res.sessionToken);
+    expect(user).toEqual({ id: uid, username: "nurse1", fullName: "ชื่อ nurse1", role: "ward", ward: "WardA", company: "" });
+
+    const s = (await db.query("SELECT token_sha256, extract(epoch from (expires_at - created_at)) AS ttl FROM sessions")).rows;
+    expect(s).toHaveLength(1);
+    expect(s[0].token_sha256).toBe(sha256(res.sessionToken));
+    expect(JSON.stringify(s)).not.toContain(res.sessionToken);
+    expect(Math.round(Number(s[0].ttl))).toBe(8 * 3600);
+  });
+  it("หมดอายุ / ถูก revoke / ผู้ใช้ถูกปิด -> null", async () => {
+    await seedUser(db, { username: "nurse1", password: "pw1" });
+    const t = ((await login(db, "nurse1", "pw1", opts)) as { sessionToken: string }).sessionToken;
+    expect(await getSessionUser(db, t)).not.toBeNull();
+
+    await db.query("UPDATE sessions SET revoked_at = now()");
+    expect(await getSessionUser(db, t)).toBeNull();
+    await db.query("UPDATE sessions SET revoked_at = NULL, expires_at = now() - interval '1 second'");
+    expect(await getSessionUser(db, t)).toBeNull();
+    await db.query("UPDATE sessions SET expires_at = now() + interval '1 hour'");
+    expect(await getSessionUser(db, t)).not.toBeNull();
+    await db.query("UPDATE users SET active = false");
+    expect(await getSessionUser(db, t)).toBeNull();
+  });
+  it("token ว่าง/ไม่ใช่ string/สุ่ม/เป็นแฮชของ token -> null", async () => {
+    await seedUser(db, { username: "nurse1", password: "pw1" });
+    const t = ((await login(db, "nurse1", "pw1", opts)) as { sessionToken: string }).sessionToken;
+    for (const bad of ["", undefined, null, 5, { a: 1 }, "x".repeat(10000), sha256(t)]) {
+      expect(await getSessionUser(db, bad)).toBeNull();
+    }
+  });
+  it("token ของแต่ละการล็อกอินไม่ซ้ำกัน", async () => {
+    await seedUser(db, { username: "nurse1", password: "pw1" });
+    const a = (await login(db, "nurse1", "pw1", opts)) as { sessionToken: string };
+    const b = (await login(db, "nurse1", "pw1", opts)) as { sessionToken: string };
+    expect(a.sessionToken).not.toBe(b.sessionToken);
+  });
+});
