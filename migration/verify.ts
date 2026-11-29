@@ -103,7 +103,7 @@ interface DbData {
   commentsAudit: number;
   eventTypes: Record<string, number>;
   history: Record<string, { n: number; last: string | null }>;
-  userCounts: { total: number; active: number; mustReset: number; byRole: Record<string, number> };
+  userCounts: { total: number; active: number; mustReset: number; legacy: number; byRole: Record<string, number> };
 }
 async function readDb(tx: Queryable, batchId: string): Promise<DbData> {
   const q = async (sql: string, p?: unknown[]) => (await tx.query(sql, p)).rows;
@@ -116,26 +116,26 @@ async function readDb(tx: Queryable, batchId: string): Promise<DbData> {
   for (const r of await q("SELECT et AS k, count(*)::int AS n FROM audit_log, unnest(event_types) AS et GROUP BY et")) eventTypes[String(r.k)] = num(r.n);
   const byRole: Record<string, number> = {};
   for (const r of await q("SELECT role AS k, count(*)::int AS n FROM users GROUP BY role")) byRole[String(r.k)] = num(r.n);
-  const uc = (await q("SELECT count(*)::int AS total, count(*) FILTER (WHERE active)::int AS active, count(*) FILTER (WHERE password_state = 'must_reset')::int AS must_reset FROM users"))[0];
+  const uc = (await q("SELECT count(*)::int AS total, count(*) FILTER (WHERE active)::int AS active, count(*) FILTER (WHERE password_state = 'must_reset')::int AS must_reset, count(*) FILTER (WHERE password_state = 'legacy_sha256')::int AS legacy FROM users"))[0];
   return {
     counts,
     batches: (await q("SELECT DISTINCT batch_id FROM import_raw ORDER BY 1")).map((r) => String(r.batch_id)),
     rawBySheet: Object.fromEntries((await q("SELECT sheet, count(*)::int AS n FROM import_raw WHERE batch_id = $1 GROUP BY sheet", [batchId])).map((r) => [String(r.sheet), num(r.n)])),
     rawRows: (await q("SELECT sheet, row_number, raw, flags FROM import_raw WHERE batch_id = $1", [batchId])).map((r) => ({ sheet: String(r.sheet), row_number: num(r.row_number), raw: r.raw as Row, flags: (r.flags as string[]) ?? [] })),
     wards: await q("SELECT name, name_key, in_wards_sheet FROM wards"),
-    users: await q("SELECT u.username, u.username_key, u.full_name, u.role, u.role_raw, u.company, u.active, u.password_state, (u.password_hash IS NOT NULL) AS has_hash, (u.legacy_sha256 IS NOT NULL) AS has_legacy, w.name_key AS ward_key FROM users u LEFT JOIN wards w ON w.id = u.ward_id"),
+    users: await q("SELECT u.username, u.username_key, u.full_name, u.role, u.role_raw, u.company, u.active, u.password_state, (u.password_hash IS NOT NULL) AS has_hash, (u.legacy_sha256 IS NOT NULL) AS has_legacy, u.legacy_sha256, w.name_key AS ward_key FROM users u LEFT JOIN wards w ON w.id = u.ward_id"),
     status: await q(`SELECT w.name_key AS ward_key, ${STATUS_DB_COLS.map((c) => selectExpr("s.", c)).join(", ")} FROM reagent_status s JOIN wards w ON w.id = s.ward_id`),
     audit: await q(`SELECT a.id, w.name_key AS ward_key, u.username_key AS actor_key, ${AUDIT_DB_COLS.map((c) => selectExpr("a.", c)).join(", ")} FROM audit_log a JOIN wards w ON w.id = a.ward_id LEFT JOIN users u ON u.id = a.actor_user_id`),
     sums: { audit_log: (await q(sumSql("audit_log")))[0], reagent_status: (await q(sumSql("reagent_status")))[0] },
     commentsAudit: num((await q("SELECT count(*) FILTER (WHERE comment <> '')::int AS n FROM audit_log"))[0].n),
     eventTypes,
     history,
-    userCounts: { total: num(uc.total), active: num(uc.active), mustReset: num(uc.must_reset), byRole },
+    userCounts: { total: num(uc.total), active: num(uc.active), mustReset: num(uc.must_reset), legacy: num(uc.legacy), byRole },
   };
 }
 
 // ---------- แถวที่คาดว่าจะอยู่ในฐาน (จากแผนนำเข้า) ----------
-const userExpected = (u: Plan["users"][number]): Row => ({ username: u.username, full_name: u.fullName, role: u.role, role_raw: u.roleRaw, company: u.company, active: u.active, password_state: "must_reset", ward_key: u.wardKey });
+const userExpected = (u: Plan["users"][number]): Row => ({ username: u.username, full_name: u.fullName, role: u.role, role_raw: u.roleRaw, company: u.company, active: u.active, password_state: u.legacySha256 === null ? "must_reset" : "legacy_sha256", legacy_sha256: u.legacySha256, ward_key: u.wardKey });
 
 function compareRows(cols: { name: string; col?: Col }[], expected: Row, actual: Row): string[] {
   return cols.filter((c) => !sameValue(normValue(c.col, c.name, expected[c.name]), normValue(c.col, c.name, actual[c.name]))).map((c) => c.name);
@@ -218,7 +218,8 @@ function checkSums(plan: Plan, d: DbData): Check {
   for (const r of new Set([...Object.keys(wantRole), ...Object.keys(d.userCounts.byRole)])) cmp(`ผู้ใช้ role ${r}`, wantRole[r] ?? 0, d.userCounts.byRole[r] ?? 0);
   cmp("จำนวนผู้ใช้ทั้งหมด", plan.users.length, d.userCounts.total);
   cmp("จำนวนผู้ใช้ที่ใช้งานอยู่ (active)", plan.users.filter((u) => u.active).length, d.userCounts.active);
-  cmp("จำนวนผู้ใช้สถานะ must_reset", plan.users.length, d.userCounts.mustReset);
+  cmp("จำนวนผู้ใช้สถานะ legacy_sha256", plan.report.passwords.legacy_sha256, d.userCounts.legacy);
+  cmp("จำนวนผู้ใช้สถานะ must_reset", plan.report.passwords.must_reset, d.userCounts.mustReset);
   return { name: "sums", status: problems.length ? "fail" : "pass", summary: problems.length ? `ผลรวม/จำนวนไม่ตรง ${problems.length} รายการ` : "ผลรวม % ทุกชนิด จำนวน comment เหตุการณ์ ประวัติต่อหอ (จำนวน+เวลาล่าสุด) และจำนวนผู้ใช้ตรงกัน", problems };
 }
 
@@ -240,7 +241,7 @@ function checkFields(plan: Plan, d: DbData): Check {
   extras("wards", new Set(plan.wards.map((w) => w.key)), [...dbWards.keys()]);
 
   const dbUsers = new Map(d.users.map((r) => [String(r.username_key), r]));
-  const userCols = ["username", "full_name", "role", "role_raw", "company", "active", "password_state", "ward_key"].map((name) => ({ name }));
+  const userCols = ["username", "full_name", "role", "role_raw", "company", "active", "password_state", "legacy_sha256", "ward_key"].map((name) => ({ name }));
   for (const u of plan.users) diffs("Users", u.sheetRow, userCols, userExpected(u), dbUsers.get(u.username.trim().toLowerCase()));
   extras("users", new Set(plan.users.map((u) => u.username.trim().toLowerCase())), [...dbUsers.keys()]);
 
@@ -273,16 +274,23 @@ function checkFlags(plan: Plan, d: DbData): Check {
   return finish("flags_consistent", problems, extra.n, "ธงและค่าดิบใน import_raw ตรงกับที่คำนวณจากไฟล์ส่งออกทุกแถว");
 }
 
-function checkSecrets(d: DbData): Check {
+function checkSecrets(plan: Plan, d: DbData): Check {
   const problems: string[] = [];
-  const bad = d.users.filter((u) => u.has_hash === true || u.has_legacy === true || u.password_state !== "must_reset");
-  if (bad.length) problems.push(`users: ${bad.length} แถวมีแฮชรหัส หรือสถานะไม่ใช่ must_reset (หลังนำเข้าต้องไม่มีรหัสหรือแฮช)`);
+  // อนุญาตแฮชเดิม (legacy_sha256) เฉพาะผู้ใช้ที่ไฟล์ส่งออกมีแฮชและค่าตรงกัน; bcrypt/แฮชอื่นห้ามมีหลังนำเข้า (bcrypt เกิดจากการล็อกอินหลังนำเข้าเท่านั้น)
+  const planned = new Map(plan.users.map((u) => [u.username.trim().toLowerCase(), u.legacySha256]));
+  const bad = d.users.filter((u) => {
+    if (u.has_hash === true) return true;
+    const want = planned.get(String(u.username_key)) ?? null;
+    if (want === null) return u.has_legacy === true || u.password_state !== "must_reset";
+    return u.password_state !== "legacy_sha256" || u.legacy_sha256 !== want;
+  });
+  if (bad.length) problems.push(`users: ${bad.length} แถวมีรหัส/แฮชที่ไม่ตรงกับไฟล์ส่งออก หรือสถานะรหัสผ่านไม่ตรง (ต้องเป็น legacy_sha256 เฉพาะคนที่ไฟล์มีแฮช นอกนั้น must_reset และไม่มี bcrypt)`);
   for (const r of d.rawRows) {
     const keys = Object.keys(r.raw);
     if (keys.some(isPasswordHeader)) problems.push(`import_raw ${r.sheet} แถว ${r.row_number}: มีคีย์ที่ดูเป็นรหัสผ่าน`);
     if (r.sheet === "Users" && Object.values(r.raw).some(looksLikeHash)) problems.push(`import_raw Users แถว ${r.row_number}: มีค่ารูปแบบแฮช/รหัสผ่าน`);
   }
-  return { name: "no_password_material", status: problems.length ? "fail" : "pass", summary: problems.length ? "พบรหัส/แฮช หรือร่องรอยของคอลัมน์รหัสผ่านในฐาน" : "ไม่มีรหัส/แฮชใน users และ import_raw", problems: problems.slice(0, MAX_PROBLEMS) };
+  return { name: "no_password_material", status: problems.length ? "fail" : "pass", summary: problems.length ? "พบรหัส/แฮช หรือร่องรอยของคอลัมน์รหัสผ่านในฐาน" : `users: legacy_sha256 ${plan.report.passwords.legacy_sha256} แถว ตรงกับไฟล์ส่งออก, must_reset ${plan.report.passwords.must_reset} แถว ไม่มี bcrypt · ไม่มีแฮช/คีย์รหัสผ่านใน import_raw`, problems: problems.slice(0, MAX_PROBLEMS) };
 }
 
 // ---------- สุ่มตัวอย่าง (seed คงที่) ----------
@@ -325,7 +333,7 @@ function buildSamples(plan: Plan, d: DbData, n: number, seed: number): { samples
   const dbUsers = new Map(d.users.map((r) => [String(r.username_key), r]));
   for (const u of pick(plan.users, n, seed + 1)) {
     const db = dbUsers.get(u.username.trim().toLowerCase());
-    samples.push(sampleOf("Users", u.sheetRow, ["role", "active", "ward", "password_state"], { role: u.role, active: u.active, ward: u.wardKey, password_state: "must_reset" }, db && { role: db.role, active: db.active, ward: db.ward_key, password_state: db.password_state }, () => undefined));
+    samples.push(sampleOf("Users", u.sheetRow, ["role", "active", "ward", "password_state"], { role: u.role, active: u.active, ward: u.wardKey, password_state: u.legacySha256 === null ? "must_reset" : "legacy_sha256" }, db && { role: db.role, active: db.active, ward: db.ward_key, password_state: db.password_state }, () => undefined));
   }
   const dbStatus = new Map(d.status.map((r) => [String(r.ward_key), r]));
   const statusNames = ["ward", "updated_at", "reagent_pct", "wash_pct", "qc_pct", "reagent_expiry", "wash_expiry", "qc_expiry"];
@@ -399,7 +407,7 @@ export async function runVerify(opts: VerifyOptions): Promise<VerifyReport> {
 
   const data = await readOnly(opts.db, (tx) => readDb(tx, plan.batchId));
   const { samples, check: sampling } = buildSamples(plan, data, n, seed);
-  const checks: Check[] = [checkBatch(plan, data), checkCounts(plan, data), checkImportReport(plan, opts.inputDir), checkSums(plan, data), checkFields(plan, data), sampling, checkFlags(plan, data), checkSecrets(data)];
+  const checks: Check[] = [checkBatch(plan, data), checkCounts(plan, data), checkImportReport(plan, opts.inputDir), checkSums(plan, data), checkFields(plan, data), sampling, checkFlags(plan, data), checkSecrets(plan, data)];
 
   if (opts.rehearsal && opts.appDb) {
     const probe = await probeAppRole(opts.appDb);

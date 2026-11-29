@@ -10,13 +10,13 @@
 // หยุดทันที (ก่อนแตะฐาน) ถ้า: เวลาเครื่องหรือเวลาประจำชีตไม่ใช่ Asia/Bangkok · ไฟล์ส่งออกไม่ครบ/เสีย · พบคอลัมน์ Password ในไฟล์ใด ๆ
 //   · หัวคอลัมน์หลักของ Records/Logs ขาด · ตารางปลายทางมีข้อมูลอยู่แล้วโดยไม่ใช่การนำเข้านี้
 // เขียนทั้งหมดใน transaction เดียว (ล้มกลางทาง = ไม่เหลืออะไร) · รันซ้ำด้วยไฟล์ส่งออกเดิมจะไม่ซ้ำข้อมูล
-// ผู้ใช้ทุกคนเข้าเป็น must_reset (ไม่มีรหัส ไม่สร้างรหัสชั่วคราว: เป็นหน้าที่ของ M5) · รายงานไม่มีชื่อผู้ใช้/ชื่อ-สกุล/รหัส
+// ผู้ใช้ที่ไฟล์ส่งออกมีแฮช SHA-256 เดิม (คอลัมน์ legacySha256) เข้าเป็น legacy_sha256 นอกนั้นเป็น must_reset (ไม่สร้างรหัสชั่วคราว) · รายงานไม่มีชื่อผู้ใช้/ชื่อ-สกุล/รหัส
 // ล้างตารางเพื่อซ้อมใหม่: ใช้ frontend/db/migrations/0001_init_rollback.sql แล้ว 0001_init.sql บน branch ซ้อม (ตัวนำเข้านี้ไม่ลบข้อมูล)
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { buildPlan, headersWithPassword, loadSheetCode, missingRequiredHeaders, passwordLikeCells, REQUIRED_TZ, SHEET_NAMES } from "./lib/convert.ts";
+import { buildPlan, headersWithPassword, invalidLegacySha256Cells, legacyColumnIndex, loadSheetCode, missingRequiredHeaders, passwordLikeCells, REQUIRED_TZ, SHEET_NAMES } from "./lib/convert.ts";
 import type { ExportFile, ExportSet, Manifest, Plan, Report, SheetCode, SheetName } from "./lib/convert.ts";
 
 export class ImportStop extends Error {
@@ -89,6 +89,16 @@ function preflight(set: ExportSet, machineTz: string): void {
     if (pw.length > 0) {
       throw new ImportStop("password_column_present", `พบคอลัมน์ที่ชื่อดูเป็นรหัสผ่าน (password/passwd/pwd/รหัสผ่าน ฯลฯ) ในไฟล์ส่งออกชีต ${n} (หัวคอลัมน์: ${pw.map((h) => JSON.stringify(h)).join(", ")}) — หยุดทันที ไม่นำเข้า ต้องส่งออกใหม่โดยไม่มีคอลัมน์นี้`);
     }
+  }
+  // คอลัมน์ legacySha256 (แฮช SHA-256 เดิม) ยอมเฉพาะชีต Users และต้องเป็นแฮชตัวพิมพ์เล็ก 64 ตัวหรือว่างเท่านั้น (บอกแค่ตำแหน่ง ไม่บอกค่า)
+  const misplaced = SHEET_NAMES.filter((n) => n !== "Users" && legacyColumnIndex(set.files[n]) >= 0);
+  if (misplaced.length > 0) {
+    throw new ImportStop("legacy_sha256_misplaced", `พบคอลัมน์ legacySha256 ในชีต ${misplaced.join(", ")} — ใช้ได้เฉพาะชีต Users หยุดทันที ไม่นำเข้า ส่งออกใหม่ด้วยสคริปต์ล่าสุด`);
+  }
+  const badLegacy = invalidLegacySha256Cells(set.files.Users);
+  if (badLegacy.length > 0) {
+    const where = badLegacy.slice(0, 10).map((c) => `แถว ${c.row} คอลัมน์ ${c.column}`).join(", ");
+    throw new ImportStop("legacy_sha256_invalid", `คอลัมน์ legacySha256 ของชีต Users มีค่าที่ไม่ใช่แฮช SHA-256 ตัวพิมพ์เล็ก 64 ตัว จำนวน ${badLegacy.length} เซลล์ (${where}${badLegacy.length > 10 ? " …" : ""}) — หยุดทันที ไม่นำเข้า ไม่แสดงค่า ส่งออกใหม่ด้วยสคริปต์ล่าสุด (ค่าที่ไม่ใช่แฮชจะไม่ถูกส่งออก)`);
   }
   // ชีต Users: ค่าที่มีรูปร่างเหมือนแฮช/รหัส (ฐานสิบหกยาวแบบแฮช, bcrypt, argon2, base64 ของแฮช ฯลฯ) ในคอลัมน์ใดก็ตาม → หยุด (บอกแค่ตำแหน่ง ไม่บอกค่า)
   const cells = passwordLikeCells(set.files.Users);
@@ -179,8 +189,8 @@ async function writePlan(db: DbRunner, plan: Plan): Promise<"imported" | "alread
     const wardId = new Map(wardRows.map((r) => [String(r.name_key), Number(r.id)]));
     const userRows = await insertMany(
       tx, "users",
-      [{ name: "username" }, { name: "full_name" }, { name: "role" }, { name: "role_raw" }, { name: "ward_id" }, { name: "company" }, { name: "active" }, { name: "password_state" }],
-      plan.users.map((u) => [u.username, u.fullName, u.role, u.roleRaw, u.wardKey === null ? null : wardId.get(u.wardKey), u.company, u.active, "must_reset"]),
+      [{ name: "username" }, { name: "full_name" }, { name: "role" }, { name: "role_raw" }, { name: "ward_id" }, { name: "company" }, { name: "active" }, { name: "password_state" }, { name: "legacy_sha256" }],
+      plan.users.map((u) => [u.username, u.fullName, u.role, u.roleRaw, u.wardKey === null ? null : wardId.get(u.wardKey), u.company, u.active, u.legacySha256 === null ? "must_reset" : "legacy_sha256", u.legacySha256]),
       "id, username_key",
     );
     const userId = new Map(userRows.map((r) => [String(r.username_key), Number(r.id)]));
@@ -224,7 +234,8 @@ export function renderReportText(report: Report): string {
     for (const r of report.rejects) byReason.set(`${r.sheet}/${r.reason}`, [...(byReason.get(`${r.sheet}/${r.reason}`) ?? []), String(r.row)]);
     for (const [k, rows] of byReason) L.push(`  ${k}: แถว ${rows.slice(0, 100).join(", ")}${rows.length > 100 ? ` … อีก ${rows.length - 100}` : ""}`);
   }
-  L.push("", "หมายเหตุ: ผู้ใช้ทุกคนเข้าเป็น must_reset (ยังไม่มีรหัส ต้องให้ admin ออกรหัสชั่วคราวตามแผน P-4) · ค่าดิบของทุกแถวอยู่ในตาราง import_raw");
+  L.push("", `รหัสผ่านผู้ใช้ (จำนวนเท่านั้น): legacy_sha256 = ${report.passwords.legacy_sha256} (ล็อกอินด้วยรหัสเดิมได้ แล้วระบบเปลี่ยนเป็น bcrypt เอง) · must_reset = ${report.passwords.must_reset} (ไม่มีแฮช ต้องตั้งรหัสใหม่/ให้ admin ออกรหัสชั่วคราว)`);
+  L.push("หมายเหตุ: ค่าดิบของทุกแถวอยู่ในตาราง import_raw (ไม่มีแฮชรหัสผ่าน) · ไฟล์ส่งออกมีแฮช ต้องลบหลังนำเข้าและตรวจผ่านแล้ว");
   return L.join("\n") + "\n";
 }
 

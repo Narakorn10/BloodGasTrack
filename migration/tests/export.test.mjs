@@ -2,6 +2,7 @@
 // รัน: node --test "migration/tests/*.test.mjs"   (Node 24; ใช้ glob เพราะ node --test <โฟลเดอร์> ล้มบน Node 24)
 // ตัวจำลอง Apps Script อยู่ในไฟล์นี้เอง (ไม่พึ่ง tests/helpers ของแพตช์งานด่วน) ข้อมูลทั้งหมดเป็นค่าสมมติ
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import vm from "node:vm";
@@ -235,13 +236,14 @@ describe("③ ไฟล์ Users ไม่มีคอลัมน์ Password �
     const ctx = load(env);
     const out = plain(ctx.buildExport_(ctx.SpreadsheetApp.openById("x"), "t"));
     const u = out.sheets.Users;
-    assert.deepEqual(u.headers, ["Username", "FullName", "Role", "Active", "Ward", "Company"]);
-    assert.equal(u.columnCount, 6);
+    // คอลัมน์ Password ถูกตัด; งาน 3.1 ต่อ legacySha256 ท้ายตาราง (ค่าปลอมของเทสต์นี้ไม่ใช่แฮช 64 ตัว จึงว่างทั้งหมด)
+    assert.deepEqual(u.headers, ["Username", "FullName", "Role", "Active", "Ward", "Company", "legacySha256"]);
+    assert.equal(u.columnCount, 7);
     assert.equal(u.rowCount, 3);
     for (const key of ["values", "displayValues", "formulas", "numberFormats", "valueTypes"]) {
-      for (const row of u[key]) assert.equal(row.length, 6, `${key} ต้องกว้าง 6 คอลัมน์`);
+      for (const row of u[key]) assert.equal(row.length, 7, `${key} ต้องกว้าง 7 คอลัมน์`);
     }
-    assert.deepEqual(u.values[1], ["nurse1", "พยาบาล หนึ่ง (สมมติ)", "nurse", "TRUE", "NICU", ""]);
+    assert.deepEqual(u.values[1], ["nurse1", "พยาบาล หนึ่ง (สมมติ)", "nurse", "TRUE", "NICU", "", ""]);
     assert.ok(!/password/i.test(JSON.stringify(out.sheets.Users)));
     // ชีตอื่นไม่ถูกตัดคอลัมน์
     assert.equal(out.sheets.Records.columnCount, 6);
@@ -262,7 +264,7 @@ describe("③ ไฟล์ Users ไม่มีคอลัมน์ Password �
     const env = makeEnv({ sheets: [["Users", users]] });
     const ctx = load(env);
     const out = plain(ctx.buildExport_(ctx.SpreadsheetApp.openById("x"), "t"));
-    assert.deepEqual(out.sheets.Users.headers, ["Username", "FullName"]);
+    assert.deepEqual(out.sheets.Users.headers, ["Username", "FullName", "legacySha256"]);
     assert.ok(!JSON.stringify(out).includes("fakehash-CCCC3333"));
   });
 
@@ -271,8 +273,8 @@ describe("③ ไฟล์ Users ไม่มีคอลัมน์ Password �
     const env = makeEnv({ sheets: [["Users", users]] });
     const ctx = load(env);
     const out = plain(ctx.buildExport_(ctx.SpreadsheetApp.openById("x"), "t"));
-    assert.deepEqual(out.sheets.Users.headers, ["Username", "FullName"]);
-    assert.equal(out.sheets.Users.columnCount, 2);
+    assert.deepEqual(out.sheets.Users.headers, ["Username", "FullName", "legacySha256"]);
+    assert.equal(out.sheets.Users.columnCount, 3);
     const text = JSON.stringify(out);
     for (const fake of ALL_FAKES) assert.ok(!text.includes(fake));
   });
@@ -324,5 +326,89 @@ describe("⑤ .gitignore กันไฟล์ส่งออกหลุดข�
       assert.ok(lines.includes(keep), `กฎเดิมหาย: ${keep}`);
     }
     assert.ok(lines.indexOf("migration/exports/") > lines.indexOf("frontend/.env.production.local"), "ต้องต่อท้ายกฎเดิม");
+  });
+});
+
+// ---------- งาน 3.1: ส่งออกแฮชเดิมเป็นคอลัมน์ legacySha256 ----------
+const sha = (t) => createHash("sha256").update(t, "utf8").digest("hex");
+const HA = sha("fake-pw-A-ZZ"), HB = sha("fake-pw-B-ZZ"), HC = sha("fake-pw-C-ZZ");
+
+describe("⑥ งาน 3.1: Users ส่งออก legacySha256 เฉพาะค่าที่เป็นแฮช SHA-256 ตัวพิมพ์เล็ก 64 ตัว", () => {
+  const exportUsers = (rows) => {
+    const env = makeEnv({ sheets: [["Users", rows]] });
+    const ctx = load(env);
+    return { env, ctx, out: plain(ctx.buildExport_(ctx.SpreadsheetApp.openById("x"), "t")) };
+  };
+  const HEAD = ["Username", "Password", "FullName", "Role", "Active", "Ward", "Company"];
+
+  it("คอลัมน์ legacySha256 ต่อท้าย: ค่าที่ตรง ^[0-9a-f]{64}$ เท่านั้นถูกส่งออก ที่เหลือเป็นค่าว่าง และคอลัมน์ Password ยังถูกตัด", () => {
+    const { out } = exportUsers([
+      HEAD,
+      ["u1", HA, "ก", "admin", "TRUE", "", ""],                       // แฮชถูกต้อง
+      ["u2", "plain-text-pw-ZZ", "ข", "nurse", "TRUE", "NICU", ""],  // รหัสข้อความตรง → ไม่ส่งออก
+      ["u3", HB.toUpperCase(), "ค", "nurse", "TRUE", "NICU", ""],    // ตัวพิมพ์ใหญ่ → ไม่ส่งออก
+      ["u4", HB.slice(1), "ง", "nurse", "TRUE", "NICU", ""],         // 63 ตัว
+      ["u5", HB + "0", "จ", "nurse", "TRUE", "NICU", ""],            // 65 ตัว
+      ["u6", HB + " ", "ฉ", "nurse", "TRUE", "NICU", ""],            // มีช่องว่างท้าย
+      ["u7", "", "ช", "nurse", "TRUE", "NICU", ""],                  // ว่าง
+      ["u8", 12345, "ซ", "nurse", "TRUE", "NICU", ""],               // ตัวเลข
+      ["u9", { v: HC, d: HC, f: `="${HC}"`, n: "@" }, "ฌ", "tech", "TRUE", "NICU", ""], // ค่าจากสูตร: ใช้ค่าดิบที่คำนวณแล้ว
+    ]);
+    const u = out.sheets.Users;
+    assert.deepEqual(u.headers, ["Username", "FullName", "Role", "Active", "Ward", "Company", "legacySha256"]);
+    assert.equal(u.columnCount, 7);
+    assert.deepEqual(u.values.slice(1).map((r) => r[6]), [HA, "", "", "", "", "", "", "", HC]);
+    for (const key of ["values", "displayValues", "formulas", "numberFormats", "valueTypes"]) for (const row of u[key]) assert.equal(row.length, 7, key);
+    assert.deepEqual(u.valueTypes.slice(1).map((r) => r[6]), ["string", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "string"]);
+    assert.deepEqual(u.values[0].slice(0, 6), ["Username", "FullName", "Role", "Active", "Ward", "Company"]);
+    assert.deepEqual(out.droppedColumns.Users, [{ column: 2, header: "Password" }]); // ยังบอกว่าตัดคอลัมน์ Password
+  });
+
+  it("แฮชอยู่ที่เดียวคือ values ของคอลัมน์ legacySha256 (ไม่อยู่ใน displayValues / formulas / manifest / log) และรหัสข้อความตรงไม่หลุดเลย", () => {
+    const env = makeEnv({ sheets: [["Users", [HEAD, ["u1", HA, "ก", "admin", "TRUE", "", ""], ["u2", "plain-text-pw-ZZ", "ข", "nurse", "TRUE", "NICU", ""]]]] });
+    load(env).exportSheetsToPrivateDrive();
+    const users = JSON.parse(env.files.find((f) => f.name === "users.json").content);
+    const d = users.data;
+    assert.equal(JSON.stringify(d.displayValues).includes(HA), false);
+    assert.equal(JSON.stringify(d.formulas).includes(HA), false);
+    assert.equal(JSON.stringify(d.values).split(HA).length - 1, 1);
+    const others = env.files.filter((f) => f.name !== "users.json").map((f) => f.content).join("\n") + env.logger.join("\n");
+    assert.equal(others.includes(HA), false);
+    assert.ok(!(env.files.map((f) => f.content).join("\n") + env.logger.join("\n")).includes("plain-text-pw-ZZ"));
+    assert.ok(!/password/i.test(env.files.find((f) => f.name === "users.json").content));
+  });
+
+  it("manifest และ log สรุปเป็นตัวเลขเท่านั้น (ส่งออกกี่คน / ไม่ส่งออกกี่คน)", () => {
+    const env = makeEnv({ sheets: [["Users", [HEAD, ["u1", HA, "ก", "admin", "TRUE", "", ""], ["u2", HB, "ข", "nurse", "TRUE", "", ""], ["u3", "plain", "ค", "nurse", "TRUE", "", ""]]]] });
+    load(env).exportSheetsToPrivateDrive();
+    const manifest = JSON.parse(env.files.find((f) => f.name === "manifest.json").content);
+    assert.deepEqual(manifest.usersLegacySha256, { exported: 2, notExported: 1 });
+    assert.ok(env.logger.some((m) => /legacySha256|แฮช/.test(m) && /2/.test(m)));
+    for (const m of env.logger) assert.ok(!m.includes(HA) && !m.includes(HB) && !m.includes("plain"));
+  });
+
+  it("ใช้เฉพาะคอลัมน์ B (ตำแหน่งที่ระบบเดิมอ่านรหัส) แม้หัวสะกดผิด; คอลัมน์อื่นที่ชื่อมี password ถูกตัดและไม่ถูกนำมาเป็น legacySha256", () => {
+    const { out } = exportUsers([
+      ["Username", "Passwrd", "FullName", "Old_password_hash"],
+      ["u1", HA, "ก", HB],
+    ]);
+    const u = out.sheets.Users;
+    assert.deepEqual(u.headers, ["Username", "FullName", "legacySha256"]);
+    assert.deepEqual(u.values[1], ["u1", "ก", HA]);
+    assert.equal(JSON.stringify(out).includes(HB), false);
+  });
+
+  it("ชีต Users ว่าง/มีแต่หัวคอลัมน์ ไม่ล้ม; ชีตอื่นไม่ได้คอลัมน์ legacySha256", () => {
+    const { out } = exportUsers([HEAD]);
+    assert.deepEqual(out.sheets.Users.headers, ["Username", "FullName", "Role", "Active", "Ward", "Company", "legacySha256"]);
+    const env = makeEnv({ sheets: standardSheets() });
+    const ctx = load(env);
+    const all = plain(ctx.buildExport_(ctx.SpreadsheetApp.openById("x"), "t"));
+    for (const n of ["Records", "Logs", "Wards"]) assert.ok(!all.sheets[n].headers.includes("legacySha256"), n);
+  });
+
+  it("สคริปต์ยังอ่านอย่างเดียวและไม่คำนวณแฮช/เทียบรหัส (ไม่เรียก computeDigest)", () => {
+    const code = stripComments(readFileSync(SCRIPT_URL, "utf8"));
+    assert.ok(!code.includes("computeDigest") && !code.includes("Utilities."));
   });
 });

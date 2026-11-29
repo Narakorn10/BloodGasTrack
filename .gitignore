@@ -27,3 +27,6 @@ frontend/.env.production.local
 # ไฟล์ส่งออกจากชีต (migration) — ห้ามขึ้น repo: มีข้อมูลบุคลากรและประวัติ ไม่ควรอยู่ใน repo สาธารณะ
 migration/exports/
 migration/.env*
+
+# โฟลเดอร์ส่งออกที่ดาวน์โหลดจาก Google Drive (ชื่อ bloodgas-export-<เวลา>) — ไฟล์ users.json มีแฮชรหัสผ่านเดิม ห้ามขึ้น repo ไม่ว่าวางไว้ตรงไหน
+bloodgas-export-*/

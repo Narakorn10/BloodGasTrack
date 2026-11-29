@@ -35,13 +35,15 @@ export interface Report {
   timeZone: { machine: string; sheet: string };
   sheets: Record<string, SheetCounts>;
   tables: Record<string, number>;
+  // จำนวนผู้ใช้ตามสถานะรหัสผ่านที่จะอยู่ในฐาน (ตัวเลขเท่านั้น ไม่มีชื่อ/แฮช)
+  passwords: { legacy_sha256: number; must_reset: number };
   flagCounts: Record<string, number>;
   flags: Flag[];
   rejects: Reject[];
 }
 
 export interface WardRow { name: string; key: string; inWardsSheet: boolean; sheetRow?: number }
-export interface UserRow { username: string; fullName: string; role: string; roleRaw: string; wardKey: string | null; company: string; active: boolean; sheetRow: number }
+export interface UserRow { username: string; fullName: string; role: string; roleRaw: string; wardKey: string | null; company: string; active: boolean; sheetRow: number; legacySha256: string | null }
 export interface StatusRow { wardKey: string; sheetRow: number; values: Record<string, unknown> }
 export interface AuditRow { wardKey: string; actorKey: string | null; values: Record<string, unknown> }
 export interface RawRow { sheet: string; rowNumber: number; raw: Record<string, unknown>; flags: string[] }
@@ -118,6 +120,22 @@ const CHANGED_COLUMNS: [string, string][] = [["Reagent Changed At", "reagentChan
 
 // ---------- ตรวจก่อนเริ่ม (ใช้โดย import.ts) ----------
 // หัวคอลัมน์ที่ดูเป็นรหัสผ่าน: ตัดช่องว่าง/ขีด/จุด/_ ก่อนเทียบ เพื่อจับ "Pass word", "Pass-Word", "pass_word", "PASSWD", "pwd", "รหัสผ่าน"
+// คอลัมน์ที่ export-sheets.gs ใส่แฮช SHA-256 เดิมของผู้ใช้ (งาน 3.1) — ยอมเฉพาะในชีต Users เท่านั้น
+export const LEGACY_SHA256_HEADER = "legacysha256";
+export const LEGACY_SHA256_PATTERN = /^[0-9a-f]{64}$/;
+export const legacyColumnIndex = (file: ExportFile): number => file.data.headers.findIndex((h) => norm(h) === LEGACY_SHA256_HEADER);
+// ตำแหน่ง (แถว/คอลัมน์ในชีต) ของค่าในคอลัมน์ legacySha256 ที่ไม่ใช่แฮชตามกฎ (ว่างได้) — คืนเฉพาะตำแหน่ง ไม่คืนค่า
+export function invalidLegacySha256Cells(file: ExportFile): { row: number; column: number }[] {
+  const c = legacyColumnIndex(file);
+  const out: { row: number; column: number }[] = [];
+  if (c < 0) return out;
+  for (let r = 1; r < file.data.rowCount; r++) {
+    const v = file.data.values[r]?.[c];
+    if (v !== "" && v !== null && v !== undefined && !(typeof v === "string" && LEGACY_SHA256_PATTERN.test(v))) out.push({ row: r + 1, column: c + 1 });
+  }
+  return out;
+}
+
 const PASSWORD_HEADER = /password|passwd|passcode|passphrase|pwd|รหัสผ่าน|พาสเวิร์ด/;
 export function isPasswordHeader(h: string): boolean {
   return PASSWORD_HEADER.test(h.toLowerCase().replace(/[\s_.\-]+/g, ""));
@@ -141,8 +159,10 @@ export function looksLikeHash(v: unknown): boolean {
 export function passwordLikeCells(file: ExportFile): { row: number; column: number }[] {
   const out: { row: number; column: number }[] = [];
   const d = file.data;
+  const legacy = file.sheet === "Users" ? legacyColumnIndex(file) : -1; // คอลัมน์ legacySha256 ของ Users ตรวจแยกด้วย invalidLegacySha256Cells
   for (let r = 0; r < d.rowCount; r++) {
     for (let c = 0; c < d.columnCount; c++) {
+      if (c === legacy) continue;
       if (looksLikeHash(d.values[r]?.[c]) || looksLikeHash(d.displayValues?.[r]?.[c]) || looksLikeHash(d.formulas?.[r]?.[c])) out.push({ row: r + 1, column: c + 1 });
     }
   }
@@ -342,11 +362,13 @@ export function buildPlan(set: ExportSet, code: SheetCode, machineTimeZone: stri
     }
   }
 
-  // --- Users (ไม่มีรหัสผ่านในไฟล์ ทุกคนเข้าเป็น must_reset) ---
+  // --- Users (ไม่มีรหัสผ่านในไฟล์: มีแฮช SHA-256 เดิมในคอลัมน์ legacySha256 → legacy_sha256, ไม่มี → must_reset) ---
   const users: UserRow[] = [];
   {
     const { data } = set.files.Users;
-    const keys = rawKeys(data.headers, "Users", c, code.userHeaders.filter((h) => norm(h) !== "password"), data, true);
+    const iLegacy = legacyColumnIndex(set.files.Users);
+    const keys = rawKeys(data.headers, "Users", c, [...code.userHeaders.filter((h) => norm(h) !== "password"), LEGACY_SHA256_HEADER], data, true);
+    if (iLegacy >= 0) keys[iLegacy] = null; // แฮชไม่เข้า import_raw (ค่าอยู่ที่ users.legacy_sha256 ที่เดียว) และไม่ติดธง unknown_column
     const at = (name: string) => data.headers.findIndex((h) => norm(h) === norm(name));
     const [iU, iF, iR, iA, iW, iC] = ["Username", "FullName", "Role", "Active", "Ward", "Company"].map(at);
     const seen = new Set<string>();
@@ -370,7 +392,8 @@ export function buildPlan(set: ExportSet, code: SheetCode, machineTimeZone: stri
       if (activeLower === "") c.flag("Users", row, "active_empty", "Active");
       else if (active && !["true", "1", "yes", "active"].includes(activeLower)) c.flag("Users", row, "active_unrecognized", "Active", activeRaw);
       const wardName = cell(r, iW);
-      users.push({ username, fullName: cell(r, iF), role, roleRaw, wardKey: wardName === "" ? null : useWard(wardName, "Users", row), company: cell(r, iC), active, sheetRow: row });
+      const hash = iLegacy >= 0 ? cell(r, iLegacy) : "";
+      users.push({ username, fullName: cell(r, iF), role, roleRaw, wardKey: wardName === "" ? null : useWard(wardName, "Users", row), company: cell(r, iC), active, sheetRow: row, legacySha256: LEGACY_SHA256_PATTERN.test(hash) ? hash : null });
       c.accepted("Users");
     }
   }
@@ -505,6 +528,7 @@ export function buildPlan(set: ExportSet, code: SheetCode, machineTimeZone: stri
     timeZone: { machine: machineTimeZone, sheet: set.manifest.spreadsheetTimeZone },
     sheets,
     tables: { wards: wardRows.length, users: users.length, reagent_status: status.length, audit_log: audit.length, import_raw: c.raw.length },
+    passwords: { legacy_sha256: users.filter((u) => u.legacySha256 !== null).length, must_reset: users.filter((u) => u.legacySha256 === null).length },
     flagCounts,
     flags: c.flags,
     rejects: c.rejects,
