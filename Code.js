@@ -48,6 +48,8 @@ const SERVICE_HEADERS = [
   'Service Wash Changed',
   'Service QC Changed',
 ];
+const PCT_FORMAT_HEADERS = ['Pct Format'];
+const PCT_FORMAT_0_100 = '0-100';
 const LOG_AUDIT_HEADERS = [
   'Log ID',
   'Actor Username',
@@ -92,6 +94,7 @@ function getColMap_(sh) {
     event_types: -1,
     changes_json: -1,
     schema_version: -1,
+    pct_format: -1,
   };
   if (!sh || sh.getLastRow() < 1) return fallback;
 
@@ -134,6 +137,7 @@ function getColMap_(sh) {
     event_types: idx('Event Types'),
     changes_json: idx('Changes JSON'),
     schema_version: idx('Schema Version'),
+    pct_format: idx('Pct Format'),
   };
 
   return Object.keys(fallback).reduce((acc, key) => {
@@ -236,6 +240,32 @@ function hashPassword_(p) {
   return signature.map(b => ('0' + (b & 0xff).toString(16)).slice(-2)).join('');
 }
 
+// รับค่า % จากหน้าเว็บ: เก็บตามจริง (ไม่คูณ 100) ใช้กฎเดียวกันนี้กับหลังบ้านใหม่ (M6)
+// ว่าง -> null (ใช้ค่าเดิม) · รับรูปแบบเดียวกับช่อง <input type="number"> เช่น "42", ".5", "1e1"
+// ปฏิเสธ hex, "Infinity", "42%", นอก 0-100, ทศนิยมเกิน 2 ตำแหน่ง · "-0" -> 0 · ปัดเป็น 2 ตำแหน่ง
+function parsePercentInput_(v) {
+  const ERR = 'ค่า % ต้องเป็นตัวเลข 0–100 ทศนิยมไม่เกิน 2 ตำแหน่ง';
+  if (v === null || v === undefined) return null;
+  if (typeof v === 'string' && v.trim() === '') return null;
+  if (typeof v !== 'string' && typeof v !== 'number') throw new Error(ERR);
+  if (typeof v === 'string' && !/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(v.trim())) throw new Error(ERR);
+  const n = Number(typeof v === 'string' ? v.trim() : v);
+  if (!isFinite(n) || n < 0 || n > 100 || Math.abs(Math.round(n * 100) - n * 100) > 1e-6) throw new Error(ERR);
+  const rounded = Math.round(n * 100) / 100;
+  return rounded === 0 ? 0 : rounded;
+}
+
+// แถวที่มีป้าย Pct Format = 0-100 เก็บ % ตามจริง · แถวเก่าไม่มีป้ายยังอ่านแบบเดิม (ค่า 0-1 คูณ 100)
+function readPct_(row, col, index) {
+  const raw = valueAt_(row, index);
+  if (String(valueAt_(row, col.pct_format)).trim() === PCT_FORMAT_0_100) {
+    if (raw === '' || raw === null || raw === undefined) return null;
+    const n = Number(raw);
+    return isNaN(n) ? null : n;
+  }
+  return parseAnyNum_(raw);
+}
+
 function parseAnyNum_(v) {
   if (v === null || v === undefined || v === '') return null;
   const n = typeof v === 'string'
@@ -282,15 +312,15 @@ function toObj_(row, col) {
     timestamp: isoDateTime_(valueAt_(row, col.ts)),
     ward: String(valueAt_(row, col.ward) || ''),
     worker: String(valueAt_(row, col.worker) || ''),
-    reagent: parseAnyNum_(valueAt_(row, col.r_pct)),
+    reagent: readPct_(row, col, col.r_pct),
     reagentExpiry: isoDate_(valueAt_(row, col.r_exp)),
     reagentLot: String(valueAt_(row, col.r_lot) || ''),
     reagentChangedAt: isoDateTime_(valueAt_(row, col.r_changed)),
-    wash: parseAnyNum_(valueAt_(row, col.w_pct)),
+    wash: readPct_(row, col, col.w_pct),
     washExpiry: isoDate_(valueAt_(row, col.w_exp)),
     washLot: String(valueAt_(row, col.w_lot) || ''),
     washChangedAt: isoDateTime_(valueAt_(row, col.w_changed)),
-    qc: parseAnyNum_(valueAt_(row, col.q_pct)),
+    qc: readPct_(row, col, col.q_pct),
     qcExpiry: isoDate_(valueAt_(row, col.q_exp)),
     qcLot: String(valueAt_(row, col.q_lot) || ''),
     qcChangedAt: isoDateTime_(valueAt_(row, col.q_changed)),
@@ -667,9 +697,9 @@ function saveRecord_(data, sessionUser) {
       ...data,
       timestamp: timestamp,
       worker: sessionUser.fullName || sessionUser.username,
-      reagent: parseAnyNum_(data.reagent) ?? existingData.reagent,
-      wash: parseAnyNum_(data.wash) ?? existingData.wash,
-      qc: parseAnyNum_(data.qc) ?? existingData.qc,
+      reagent: parsePercentInput_(data.reagent) ?? existingData.reagent,
+      wash: parsePercentInput_(data.wash) ?? existingData.wash,
+      qc: parsePercentInput_(data.qc) ?? existingData.qc,
       reagentExpiry: data.reagentExpiry || existingData.reagentExpiry,
       reagentLot: data.reagentLot || existingData.reagentLot,
       reagentChangedAt: data.reagentPackChanged ? timestamp : (existingData.reagentChangedAt || ''),
@@ -751,6 +781,7 @@ function prepareRow_(col, recordData) {
   if (col.event_types >= 0) row[col.event_types] = JSON.stringify(recordData.eventTypes || []);
   if (col.changes_json >= 0) row[col.changes_json] = JSON.stringify(recordData.changes || []);
   if (col.schema_version >= 0) row[col.schema_version] = recordData.schemaVersion || '';
+  if (col.pct_format >= 0) row[col.pct_format] = PCT_FORMAT_0_100;
   return row;
 }
 
@@ -814,8 +845,10 @@ function buildEventTypes_(before, after, submitted) {
   return eventTypes;
 }
 
-function ensureHeaders_(sheet, requiredHeaders) {
+function ensureHeaders_(sheet, baseHeaders) {
   if (!sheet) return;
+  // คอลัมน์ Pct Format ต่อท้ายทุกชีตที่ใช้ฟังก์ชันนี้ (Records / Logs) · ห้ามลบคอลัมน์นี้ เพราะแถวใหม่ต้องอาศัยป้าย
+  const requiredHeaders = baseHeaders.concat(PCT_FORMAT_HEADERS);
   if (sheet.getLastRow() === 0) {
     sheet.appendRow(requiredHeaders);
     return;
