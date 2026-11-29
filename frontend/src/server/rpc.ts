@@ -3,8 +3,9 @@ import { getSessionUser, type SessionUser } from "./auth";
 import { RpcError } from "./errors";
 import { login } from "./actions/login";
 import { getWardsForUser } from "./actions/wards";
-import { getLastRecordForUser, getWardDataBatchForUser } from "./actions/records";
+import { getLastRecordForUser, getWardDataBatchForUser, saveRecordForUser } from "./actions/records";
 import { getLogsForUser } from "./actions/logs";
+import { saveServiceReportForUser } from "./actions/service";
 
 type Result = Record<string, unknown>;
 type Handler = (db: Db, user: SessionUser, body: Record<string, unknown>) => Promise<Result>;
@@ -18,6 +19,8 @@ const handlers: Record<string, Handler> = {
   getLastRecord: (db, user, body) => getLastRecordForUser(db, user, body.ward),
   getWardDataBatch: (db, user, body) => getWardDataBatchForUser(db, user, body.ward),
   getLogs: (db, user, body) => getLogsForUser(db, user, body),
+  saveRecord: (db, user, body) => saveRecordForUser(db, user, body.data),
+  saveServiceReport: (db, user, body) => saveServiceReportForUser(db, user, body.data),
 };
 
 const fail = (message: string): Result => ({ success: false, message });
