@@ -236,6 +236,20 @@ function migratePasswordsToHash_() {
   }
 }
 
+function isStoredPasswordHash_(v) {
+  return /^[0-9a-f]{64}$/i.test(String(v));
+}
+
+// เทียบข้อความแบบไม่หยุดตอนเจอตัวอักษรแรกที่ต่าง (กันรั่วเวลา เท่าที่ทำได้ใน Apps Script)
+function safeEquals_(a, b) {
+  const x = String(a);
+  const y = String(b);
+  let diff = x.length ^ y.length;
+  const n = Math.max(x.length, y.length);
+  for (let i = 0; i < n; i++) diff |= (x.charCodeAt(i) || 0) ^ (y.charCodeAt(i) || 0);
+  return diff === 0;
+}
+
 function hashPassword_(p) {
   if (!p) return '';
   const signature = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(p));
@@ -403,7 +417,12 @@ function login(u, p) {
         return { success: false, message: 'User account is inactive' };
       }
       const storedP = String(rows[i][1]);
-      if (storedP === searchP || storedP === String(p)) {
+      // ค่าที่เก็บเป็นแฮช SHA-256 (hex 64 ตัว) -> เทียบกับแฮชของรหัสที่พิมพ์เท่านั้น ห้ามให้ตัวแฮชเองใช้แทนรหัส
+      // ค่าที่ไม่ใช่แฮช (รหัสข้อความตรง ๆ แบบเก่า) -> เทียบตรงชั่วคราวจนกว่าเจ้าของรัน migratePasswordsToHash_
+      const matched = isStoredPasswordHash_(storedP)
+        ? safeEquals_(storedP, searchP)
+        : safeEquals_(storedP, p);
+      if (matched) {
         const user = {
           username: u,
           fullName: rows[i][2],
