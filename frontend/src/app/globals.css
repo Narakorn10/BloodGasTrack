@@ -32,8 +32,11 @@
   --color-warning: #f59e0b;
   --color-critical: #ef4444;
   
-  --font-sans: "Kanit", sans-serif;
-  --font-mono: "IBM Plex Mono", monospace;
+  --font-sans: var(--font-plex-sans-thai), "IBM Plex Sans Thai", sans-serif;
+  --font-mono: var(--font-plex-mono), "IBM Plex Mono", monospace;
+
+  /* IBM Plex Sans Thai tops out at 700: keep font-extrabold from synthesizing 800 */
+  --font-weight-extrabold: 700;
 }
 
 @layer base {
@@ -99,6 +102,12 @@ input[type="number"] {
   .animate-float {
     animation: float 3s ease-in-out infinite;
   }
+}
+
+/* Keyboard focus ring. Kept outside @layer so it beats `outline-none` (utilities layer). */
+:focus-visible {
+  outline: 3px solid #0a4d68;
+  outline-offset: 2px;
 }
 
 /* Clinical worksheet visual language: dashboard controls use square corners. */
