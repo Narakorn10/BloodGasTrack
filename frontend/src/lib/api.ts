@@ -3,11 +3,37 @@ import { MOCK_DATA } from './mockData';
 import { AuditChange, AuditLogEntry, BloodGasRecord, LogEventType } from './types';
 
 const FORCE_MOCK = process.env.NEXT_PUBLIC_FORCE_MOCK === "true";
+
+// เลือกปลายทางตอน build: "neon" = /api/rpc ของแอปนี้ (Neon), อย่างอื่นหรือไม่ตั้ง = Apps Script ("gas")
+export const BACKEND: "gas" | "neon" = process.env.NEXT_PUBLIC_BACKEND === "neon" ? "neon" : "gas";
+
 const GAS_URL = !FORCE_MOCK && process.env.NEXT_PUBLIC_GAS_URL 
   ? `https://script.google.com/macros/s/${process.env.NEXT_PUBLIC_GAS_URL}/exec`
   : null;
+const NEON_URL = "/api/rpc";
+const ENDPOINT = FORCE_MOCK ? null : BACKEND === "neon" ? NEON_URL : GAS_URL;
 
-export const isMockMode = !GAS_URL;
+export const isMockMode = !ENDPOINT;
+
+// ปลายทาง neon ไม่ใช้รหัสผ่านที่เก็บไว้ในเบราว์เซอร์ — ลบของเก่าที่ค้างจากเวอร์ชันเดิม
+// (โหมด gas ยังต้องใช้ cred เพราะ Code.js authenticateRequest_ ใช้ล็อกอินซ้ำเมื่อ session หมดอายุ)
+function clearStoredPassword() {
+  try {
+    if (typeof window !== "undefined") localStorage.removeItem("cred");
+  } catch {
+    // เบราว์เซอร์บล็อก storage: ไม่มีอะไรให้ลบ
+  }
+}
+if (BACKEND === "neon") clearStoredPassword();
+
+function endSession() {
+  try {
+    for (const key of ["user", "sessionToken", "cred"]) localStorage.removeItem(key);
+    if (window.location.pathname !== "/login") window.location.assign("/login");
+  } catch {
+    // ไม่มี storage/หน้าต่าง (เช่นทำงานฝั่งเซิร์ฟเวอร์): ไม่ต้องทำอะไร
+  }
+}
 
 type ApiResponse = {
   sessionToken?: string;
@@ -25,12 +51,21 @@ interface ApiPayload {
 
 export const api = {
   async post(action: string, payload: ApiPayload = {}): Promise<ApiResponse> {
-    // 1. Get credentials from localStorage if available
+    // 1. Get credentials from localStorage if available (neon: ใช้แค่ sessionToken ไม่อ่าน/ส่งรหัสผ่าน)
     let username = payload.username;
     let password = payload.password;
     let sessionToken = payload.sessionToken;
 
-    if (!sessionToken || !username || !password) {
+    if (BACKEND === "neon") {
+      if (!sessionToken && typeof window !== "undefined") {
+        try {
+          const saved = localStorage.getItem("user");
+          sessionToken = (saved ? JSON.parse(saved).sessionToken : "") || localStorage.getItem("sessionToken") || undefined;
+        } catch {
+          sessionToken = undefined;
+        }
+      }
+    } else if (!sessionToken || !username || !password) {
       const savedUser = typeof window !== 'undefined' ? localStorage.getItem("user") : null;
       const savedCred = typeof window !== 'undefined' ? localStorage.getItem("cred") : null;
       const savedToken = typeof window !== 'undefined' ? localStorage.getItem("sessionToken") : null;
@@ -43,8 +78,8 @@ export const api = {
       }
     }
 
-    // 2. If GAS_URL is missing, use Mock Mode
-    if (!GAS_URL) {
+    // 2. If no endpoint is configured, use Mock Mode
+    if (!ENDPOINT) {
       console.warn(`[Mock API] Action: ${action}`, payload);
       
       if (action === 'saveRecord' && payload.data) {
@@ -213,19 +248,21 @@ export const api = {
 
     // 3. Real API Call
     try {
-      const requestBody = {
-        action,
-        username,
-        password,
-        sessionToken,
-        ...payload
-      };
+      let requestBody: Record<string, unknown>;
+      if (BACKEND === "neon") {
+        // รหัสผ่านส่งเฉพาะตอน login เท่านั้น
+        const { username: u, password: p, ...rest } = payload;
+        requestBody = action === "login" ? { action, username: u, password: p, ...rest } : { action, sessionToken, ...rest };
+      } else {
+        requestBody = { action, username, password, sessionToken, ...payload };
+      }
 
-      const response = await axios.post(GAS_URL, JSON.stringify(requestBody), {
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      const response = await axios.post(ENDPOINT, JSON.stringify(requestBody), {
+        headers: { 'Content-Type': BACKEND === "neon" ? 'application/json' : 'text/plain;charset=utf-8' },
       });
 
       const responseData = response.data as ApiResponse;
+      if (BACKEND === "neon" && typeof window !== "undefined" && responseData?.message === "Unauthorized") endSession();
       if (typeof window !== 'undefined' && typeof responseData.sessionToken === 'string' && responseData.sessionToken) {
         localStorage.setItem("sessionToken", responseData.sessionToken);
         const savedUser = localStorage.getItem("user");

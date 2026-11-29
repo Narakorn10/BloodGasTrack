@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { api } from "@/lib/api";
+import { api, BACKEND } from "@/lib/api";
 import { Eye, EyeOff, Activity, Loader2, User, Lock, ArrowRight, ShieldCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
@@ -21,7 +21,8 @@ function LoginForm() {
       const res = await api.post("login", { username: u, password: p });
       if (res.success) {
         localStorage.setItem("user", JSON.stringify({ ...res.user, sessionToken: res.sessionToken || "" }));
-        localStorage.setItem("cred", p); // Store for subsequent requests auth
+        // โหมด gas ต้องเก็บรหัสไว้ให้ Apps Script ล็อกอินซ้ำ; โหมด neon ไม่เก็บรหัสผ่านใน browser
+        if (BACKEND === "gas") localStorage.setItem("cred", p);
         if (res.sessionToken) {
           localStorage.setItem("sessionToken", res.sessionToken);
         }
