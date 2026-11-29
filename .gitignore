@@ -23,3 +23,7 @@ frontend/.env.local
 frontend/.env.development.local
 frontend/.env.test.local
 frontend/.env.production.local
+
+# ไฟล์ส่งออกจากชีต (migration) — ห้ามขึ้น repo: มีข้อมูลบุคลากรและประวัติ ไม่ควรอยู่ใน repo สาธารณะ
+migration/exports/
+migration/.env*
