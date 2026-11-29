@@ -1,6 +1,7 @@
 import type { Db } from "./db";
 import { getSessionUser, type SessionUser } from "./auth";
 import { RpcError } from "./errors";
+import { login } from "./actions/login";
 
 type Result = Record<string, unknown>;
 type Handler = (db: Db, user: SessionUser, body: Record<string, unknown>) => Promise<Result>;
@@ -20,6 +21,7 @@ export async function dispatch(db: Db, body: unknown): Promise<Result> {
     const req = body as Record<string, unknown>;
     const action = typeof req.action === "string" ? req.action : "";
 
+    if (action === "login") return await login(db, req.username, req.password);
     if (!AUTH_ACTIONS.has(action)) return fail("Invalid Action");
 
     const user = await getSessionUser(db, req.sessionToken);

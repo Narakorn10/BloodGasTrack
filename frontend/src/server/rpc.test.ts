@@ -3,6 +3,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import type { Db } from "./db";
 import { dispatch } from "./rpc";
 import { newServerDb } from "@/test/pglite-db";
+import { seedUser } from "@/test/seed";
 
 let pg: PGlite;
 let db: Db;
@@ -31,5 +32,14 @@ describe("dispatch (รูปแบบเดียวกับ doPost ของ 
     const res = (await dispatch(broken, { action: "getWards", sessionToken: "t" })) as { success: boolean; message: string };
     expect(res.success).toBe(false);
     expect(res.message).not.toMatch(/secret|postgres/);
+  });
+  it("login เป็น action ที่ไม่ต้องมี session และส่ง sessionToken กลับ (รูปแบบเดิม)", async () => {
+    await seedUser(db, { username: "rpcuser", password: "pw-rpc-1" });
+    const res = (await dispatch(db, { action: "login", username: "rpcuser", password: "pw-rpc-1" })) as { success: boolean; sessionToken?: string; user?: { username: string } };
+    expect(res.success).toBe(true);
+    expect(res.user?.username).toBe("rpcuser");
+    expect(typeof res.sessionToken).toBe("string");
+    expect(await dispatch(db, { action: "login", username: "rpcuser", password: "wrong" })).toEqual({ success: false, message: "Invalid credentials" });
+    expect(await dispatch(db, { action: "login" })).toEqual({ success: false, message: "Invalid credentials" });
   });
 });
