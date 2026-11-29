@@ -2,6 +2,9 @@ import type { Db } from "./db";
 import { getSessionUser, type SessionUser } from "./auth";
 import { RpcError } from "./errors";
 import { login } from "./actions/login";
+import { getWardsForUser } from "./actions/wards";
+import { getLastRecordForUser, getWardDataBatchForUser } from "./actions/records";
+import { getLogsForUser } from "./actions/logs";
 
 type Result = Record<string, unknown>;
 type Handler = (db: Db, user: SessionUser, body: Record<string, unknown>) => Promise<Result>;
@@ -10,7 +13,12 @@ type Handler = (db: Db, user: SessionUser, body: Record<string, unknown>) => Pro
 const AUTH_ACTIONS = new Set(["saveRecord", "saveServiceReport", "getLogs", "getLastRecord", "getWardDataBatch", "getWards"]);
 
 // handler ของแต่ละ action — เติมทีละงาน
-const handlers: Record<string, Handler> = {};
+const handlers: Record<string, Handler> = {
+  getWards: (db, user) => getWardsForUser(db, user),
+  getLastRecord: (db, user, body) => getLastRecordForUser(db, user, body.ward),
+  getWardDataBatch: (db, user, body) => getWardDataBatchForUser(db, user, body.ward),
+  getLogs: (db, user, body) => getLogsForUser(db, user, body),
+};
 
 const fail = (message: string): Result => ({ success: false, message });
 

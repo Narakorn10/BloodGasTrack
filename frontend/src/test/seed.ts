@@ -33,3 +33,29 @@ export async function seedUser(db: Db, u: SeedUser): Promise<number> {
   );
   return Number(r.rows[0].id);
 }
+
+// สถานะล่าสุดของหอ (reagent_status) — ค่าที่ไม่ระบุใช้ค่าเริ่มต้นของตาราง
+export async function seedStatus(db: Db, wardId: number, f: Record<string, unknown> = {}): Promise<void> {
+  const row = { updated_at: "2026-11-01T03:04:05.678Z", worker: "ผู้ทดสอบ", ...f, ward_id: wardId };
+  const cols = Object.keys(row);
+  await db.query(
+    `INSERT INTO reagent_status (${cols.join(",")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(",")})`,
+    cols.map((c) => (row as Record<string, unknown>)[c]),
+  );
+}
+
+// แถวประวัติ (audit_log) — ค่าที่ไม่ระบุใช้ค่าเริ่มต้นของตาราง
+let logSeq = 0;
+export async function seedLog(db: Db, wardId: number, f: Record<string, unknown> = {}): Promise<string> {
+  const id = String(f.id ?? `log-${String(++logSeq).padStart(4, "0")}`);
+  const row = {
+    occurred_at: "2026-11-01T03:04:05.678Z", worker: "ผู้ทดสอบ", actor_username: "nurse1", actor_name: "พยาบาลสมมติ",
+    event_types: ["status_update"], changes: "[]", schema_version: 2, source: "web", ...f, id, ward_id: wardId,
+  };
+  const cols = Object.keys(row);
+  await db.query(
+    `INSERT INTO audit_log (${cols.join(",")}) VALUES (${cols.map((c, i) => (c === "changes" ? `$${i + 1}::jsonb` : `$${i + 1}`)).join(",")})`,
+    cols.map((c) => (row as Record<string, unknown>)[c]),
+  );
+  return id;
+}
