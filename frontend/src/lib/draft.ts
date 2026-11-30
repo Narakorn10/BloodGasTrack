@@ -170,7 +170,7 @@ export interface DraftChange {
   needsReview: boolean;
 }
 
-const LABEL: Record<ReadingKey, string> = {
+export const READING_LABEL: Record<ReadingKey, string> = {
   reagent: "Reagent (%)", reagentExpiry: "Reagent วันหมดอายุ", reagentLot: "Reagent Lot",
   wash: "Wash (%)", washExpiry: "Wash วันหมดอายุ", washLot: "Wash Lot",
   qc: "QC (%)", qcExpiry: "QC วันหมดอายุ", qcLot: "QC Lot",
@@ -203,7 +203,7 @@ export function diffDraft(d: RecordDraft, last: BloodGasRecord | null): DraftCha
   for (const key of READING_KEYS) {
     const before = last?.[key] === null || last?.[key] === undefined ? "" : String(last[key]);
     const after = effective(d, last, key);
-    if (before !== after) changes.push({ key, label: LABEL[key], before: before || NONE, after: after || NONE, needsReview: d[key].needsReview });
+    if (before !== after) changes.push({ key, label: READING_LABEL[key], before: before || NONE, after: after || NONE, needsReview: d[key].needsReview });
   }
   for (const key of ["reagentPackChanged", "washPackChanged", "qcPackChanged"] as const) {
     if (d[key]) changes.push({ key, label: FLAG_LABEL[key], before: NONE, after: "เปลี่ยนแล้ว", needsReview: false });

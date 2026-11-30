@@ -92,3 +92,12 @@ describe("หน้าหลัก", () => {
     expect(screen.getByRole("link", { name: "บันทึกสถานะใหม่" }).getAttribute("href")).toContain("/dashboard/record?ward=");
   });
 });
+
+describe("ข้อความหลังบันทึก", () => {
+  it("แสดง 'บันทึกแล้ว' ที่ฝากไว้ครั้งเดียว แล้วลบทิ้ง", async () => {
+    sessionStorage.setItem("bgt_flash", "บันทึกแล้ว");
+    renderAs(session("ward", ["หอทดสอบ A"]));
+    expect((await screen.findByRole("status", { name: "" })).textContent).toContain("บันทึกแล้ว");
+    expect(sessionStorage.getItem("bgt_flash")).toBeNull();
+  });
+});

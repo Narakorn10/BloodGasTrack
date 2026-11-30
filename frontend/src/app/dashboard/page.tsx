@@ -5,8 +5,10 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { recordHref, StatusCard } from "@/components/StatusCard";
 import { Button, ButtonLink } from "@/components/ui/Button";
+import { Toast } from "@/components/ui/Toast";
 import { WardSwitcher } from "@/components/WardSwitcher";
 import { api } from "@/lib/api";
+import { takeFlash } from "@/lib/flash";
 import { thaiError } from "@/lib/messages";
 import { useSession } from "@/lib/sessionContext";
 import type { BloodGasRecord } from "@/lib/types";
@@ -28,6 +30,7 @@ export default function DashboardPage() {
   const router = useRouter();
   const isTechnician = user.role.trim().toLowerCase() === "technician";
   const [ward, setWard] = useState(() => initialWard(user.wards));
+  const [flash, setFlash] = useState<string | null>(() => takeFlash());
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ key: string; record: BloodGasRecord | null; error: string } | null>(null);
   const key = `${ward}#${attempt}`;
@@ -72,6 +75,7 @@ export default function DashboardPage() {
 
   return (
     <>
+      {flash && <Toast message={flash} onClose={() => setFlash(null)} />}
       <div className="flex flex-col gap-3">
         <h1 className="text-2xl">ภาพรวมหอ</h1>
         {user.wards.length > 1 ? <WardSwitcher wards={user.wards} value={ward} onChange={onWardChange} /> : <p className="text-lg font-semibold">{ward}</p>}

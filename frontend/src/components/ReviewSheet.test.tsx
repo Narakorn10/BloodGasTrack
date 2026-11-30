@@ -1,0 +1,90 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { applyReadings, draftFromLastRecord, setDraftField, warnDraft } from "@/lib/draft";
+import type { BloodGasRecord } from "@/lib/types";
+import { ReviewSheet } from "./ReviewSheet";
+
+const WARD = "หอทดสอบ A";
+const last: BloodGasRecord = {
+  timestamp: "2026-11-01T03:00:00.000Z", ward: WARD, worker: "ผู้ใช้ทดสอบ 1",
+  reagent: 80, reagentExpiry: "2027-01-31", reagentLot: "LOT-R1",
+  wash: 60, washExpiry: "2027-02-28", washLot: "LOT-W1",
+  qc: 40, qcExpiry: "2027-03-31", qcLot: "LOT-Q1",
+  comment: "", deprotein: false, condition: false, waste: "ไม่ได้ทิ้ง Waste",
+};
+
+function setup(draft = draftFromLastRecord(WARD, last), extra: Partial<Parameters<typeof ReviewSheet>[0]> = {}) {
+  const onBack = vi.fn();
+  const onConfirm = vi.fn();
+  render(<ReviewSheet draft={draft} last={last} warnings={warnDraft(draft, new Date("2026-11-30T00:00:00+07:00"))} busy={false} error="" onBack={onBack} onConfirm={onConfirm} {...extra} />);
+  return { onBack, onConfirm };
+}
+
+describe("ReviewSheet", () => {
+  it("แสดงทุกช่องที่เปลี่ยน: ค่าเดิม → ค่าใหม่", () => {
+    setup(setDraftField(draftFromLastRecord(WARD, last), "reagent", "75"));
+    const item = screen.getByRole("listitem", { name: "Reagent (%)" });
+    expect(within(item).getByText("80")).toBeTruthy();
+    expect(within(item).getByText("75")).toBeTruthy();
+  });
+
+  it("ไม่มีอะไรเปลี่ยน → บอกว่า 'ไม่มีค่าเปลี่ยน' แต่ปุ่มยืนยันยังกดได้", async () => {
+    const { onConfirm } = setup();
+    expect(screen.getByText(/ไม่มีค่าเปลี่ยน/)).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole("button", { name: "ยืนยันบันทึก" }));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("ช่องที่ needsReview (OCR) มีป้ายเตือน และต้องติ๊ก 'ตรวจแล้ว' ก่อนบันทึก", async () => {
+    const { onConfirm } = setup(applyReadings(draftFromLastRecord(WARD, last), { reagent: 72, washLot: "LOT-W9" }, "ocr"));
+    const confirm = screen.getByRole("button", { name: "ยืนยันบันทึก" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    const u = userEvent.setup();
+    await u.click(screen.getByRole("checkbox", { name: "ตรวจแล้ว Reagent (%)" }));
+    expect(confirm.disabled).toBe(true);
+    await u.click(screen.getByRole("checkbox", { name: "ตรวจแล้ว Wash Lot" }));
+    expect(confirm.disabled).toBe(false);
+    await u.click(confirm);
+    expect(onConfirm).toHaveBeenCalled();
+  });
+
+  it("ช่อง OCR ที่ค่าเท่าเดิมก็ยังต้องตรวจ (แสดงในรายการ)", () => {
+    setup(applyReadings(draftFromLastRecord(WARD, last), { qc: 40 }, "ocr"));
+    expect(screen.getByRole("checkbox", { name: "ตรวจแล้ว QC (%)" })).toBeTruthy();
+  });
+
+  it("คำเตือนวันหมดอายุที่ผ่านแล้ว แสดงแต่ไม่บล็อก", async () => {
+    const { onConfirm } = setup(setDraftField(draftFromLastRecord(WARD, last), "reagentExpiry", "2026-01-01"));
+    expect(screen.getByText(/หมดอายุไปแล้ว/)).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole("button", { name: "ยืนยันบันทึก" }));
+    expect(onConfirm).toHaveBeenCalled();
+  });
+
+  it("กำลังบันทึก → ปุ่มล็อกและบอกว่ากำลังบันทึก", () => {
+    setup(undefined, { busy: true });
+    const btn = screen.getByRole("button", { name: "กำลังบันทึก…" }) as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "กลับไปแก้" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("บันทึกไม่สำเร็จ → แสดงข้อความ และปุ่มเปลี่ยนเป็น 'ลองอีกครั้ง'", () => {
+    setup(undefined, { error: "เชื่อมต่อไม่ได้" });
+    expect(screen.getByRole("alert").textContent).toContain("เชื่อมต่อไม่ได้");
+    expect(screen.getByRole("button", { name: "ลองอีกครั้ง" })).toBeTruthy();
+  });
+
+  it("กด Esc หรือ 'กลับไปแก้' = กลับไปแก้ (ไม่ได้บันทึก)", async () => {
+    const { onBack } = setup();
+    const u = userEvent.setup();
+    await u.keyboard("{Escape}");
+    await u.click(screen.getByRole("button", { name: "กลับไปแก้" }));
+    expect(onBack).toHaveBeenCalledTimes(2);
+  });
+
+  it("เป็น dialog ที่มีชื่อ และบอกชื่อหอ", () => {
+    setup();
+    const dialog = screen.getByRole("dialog", { name: "ตรวจก่อนบันทึก" });
+    expect(within(dialog).getByText(WARD)).toBeTruthy();
+  });
+});
