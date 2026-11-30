@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 const STYLE: Record<StatusLevel, { icon: LucideIcon; box: string }> = {
   ok: { icon: CheckCircle2, box: "bg-ok-soft text-ok-text" },
   low: { icon: AlertTriangle, box: "bg-warn-soft text-warn" },
-  replace: { icon: OctagonAlert, box: "bg-danger-soft text-danger" },
+  replace: { icon: OctagonAlert, box: "bg-danger-soft text-danger-text" },
   unknown: { icon: HelpCircle, box: "bg-muted text-muted-foreground" },
 };
 

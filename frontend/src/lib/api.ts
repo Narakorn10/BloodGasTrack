@@ -1,5 +1,4 @@
 import axios from "axios";
-import { mockPost } from "./mockApi";
 import { expireSession, getSession } from "./session";
 
 // โหมดจำลองสำหรับ dev เท่านั้น (ห้ามเปิดใน Vercel); ไม่เปิดเองจากค่า env อื่น
@@ -47,7 +46,11 @@ export const api = {
         ? { action, username, password, ...rest }
         : { action, sessionToken: given ?? getSession()?.token, ...rest };
 
-    if (isMockMode) return mockPost(action, payload);
+    // อ่าน env ตรงนี้เพื่อให้ตอน build ปกติ เงื่อนไขเป็น false และโค้ด mock ไม่ถูกรวมใน bundle (ตรวจโดย scripts/check-no-mock-bundle.mjs)
+    if (process.env.NEXT_PUBLIC_MOCK === "1") {
+      const { mockPost } = await import("@/lib/mockApi");
+      return mockPost(action, payload);
+    }
 
     try {
       const response = await axios.post(ENDPOINT, request, { timeout: TIMEOUT_MS });

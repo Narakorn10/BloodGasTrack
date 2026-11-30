@@ -36,7 +36,7 @@ export function Field({ label, hint, error, warning, aside, children }: FieldPro
       </div>
       {control}
       {note && (
-        <p id={noteId} role={error ? "alert" : undefined} className={error ? "flex items-start gap-1.5 text-sm text-danger" : warning ? "flex items-start gap-1.5 text-sm text-warn" : "text-sm text-muted-foreground"}>
+        <p id={noteId} role={error ? "alert" : undefined} className={error ? "flex items-start gap-1.5 text-sm text-danger-text" : warning ? "flex items-start gap-1.5 text-sm text-warn" : "text-sm text-muted-foreground"}>
           {(error || warning) && <AlertCircle aria-hidden size={16} className="mt-1 shrink-0" />}
           <span>{note}</span>
         </p>

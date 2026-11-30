@@ -140,6 +140,60 @@ describe("RecordForm", () => {
     expect(ids[0]).toBe(ids[1]);
   });
 
+  it("บันทึกล้มแบบกำกวม (timeout) → กลับไปแก้ → ยืนยัน: ใช้ requestId ใหม่ ค่าที่แก้จึงไม่หาย", async () => {
+    const u = userEvent.setup();
+    post.mockResolvedValueOnce({ success: false, message: "NETWORK_ERROR" });
+    open();
+    await u.type(pct("Reagent เหลือ (%)"), "70");
+    await u.click(screen.getByRole("button", { name: "ตรวจและบันทึก" }));
+    await u.click(screen.getByRole("button", { name: "ยืนยันบันทึก" }));
+    await screen.findByRole("alert");
+    await u.click(screen.getByRole("button", { name: "กลับไปแก้" }));
+    await u.type(pct("Wash เหลือ (%)"), "55");
+    await u.click(screen.getByRole("button", { name: "ตรวจและบันทึก" }));
+    await u.click(screen.getByRole("button", { name: "ยืนยันบันทึก" }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/dashboard"));
+    const calls = post.mock.calls.map((c) => (c[1] as { data: { requestId: string; wash: number } }).data);
+    expect(calls).toHaveLength(2);
+    expect(calls[1].requestId).not.toBe(calls[0].requestId);
+    expect(calls[1].wash).toBe(55);
+  });
+
+  it("ล้มแล้วกลับไปแก้แต่ไม่แก้อะไร → ยังใช้ requestId เดิม (ไม่บันทึกซ้ำ)", async () => {
+    const u = userEvent.setup();
+    post.mockResolvedValueOnce({ success: false, message: "NETWORK_ERROR" });
+    open();
+    await u.type(pct("Reagent เหลือ (%)"), "70");
+    await u.click(screen.getByRole("button", { name: "ตรวจและบันทึก" }));
+    await u.click(screen.getByRole("button", { name: "ยืนยันบันทึก" }));
+    await screen.findByRole("alert");
+    await u.click(screen.getByRole("button", { name: "กลับไปแก้" }));
+    await u.click(screen.getByRole("button", { name: "ตรวจและบันทึก" }));
+    await u.click(screen.getByRole("button", { name: "ยืนยันบันทึก" }));
+    await waitFor(() => expect(push).toHaveBeenCalled());
+    const ids = post.mock.calls.map((c) => (c[1] as { data: { requestId: string } }).data.requestId);
+    expect(ids[0]).toBe(ids[1]);
+  });
+
+  it("ล้มแล้วรีเฟรชหน้า (กู้ร่าง) แล้วแก้ค่า → requestId ใหม่", async () => {
+    const u = userEvent.setup();
+    post.mockResolvedValueOnce({ success: false, message: "NETWORK_ERROR" });
+    const first = open();
+    await u.type(pct("Reagent เหลือ (%)"), "70");
+    await u.click(screen.getByRole("button", { name: "ตรวจและบันทึก" }));
+    await u.click(screen.getByRole("button", { name: "ยืนยันบันทึก" }));
+    await screen.findByRole("alert");
+    const firstId = (post.mock.calls[0][1] as { data: { requestId: string } }).data.requestId;
+    first.unmount();
+    const stored = JSON.parse(localStorage.getItem(draftKey)!).draft;
+    open({ initialDraft: stored });
+    await u.type(pct("Wash เหลือ (%)"), "55");
+    await u.click(screen.getByRole("button", { name: "ตรวจและบันทึก" }));
+    await u.click(screen.getByRole("button", { name: "ยืนยันบันทึก" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect((post.mock.calls[1][1] as { data: { requestId: string } }).data.requestId).not.toBe(firstId);
+  });
+
   it("Unauthorized → เก็บร่างไว้ (api พาไปล็อกอิน) ไม่ลบ ไม่กลับหน้าหลัก", async () => {
     const u = userEvent.setup();
     post.mockResolvedValueOnce({ success: false, message: "Unauthorized" });

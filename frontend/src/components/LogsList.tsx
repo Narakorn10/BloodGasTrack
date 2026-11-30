@@ -119,7 +119,7 @@ export function LogsList({ ward }: { ward: string }) {
         </p>
       )}
       {current?.error && (
-        <div role="alert" className="flex flex-col items-start gap-3 rounded-card border border-danger bg-danger-soft p-4 text-danger">
+        <div role="alert" className="flex flex-col items-start gap-3 rounded-card border border-danger bg-danger-soft p-4 text-danger-text">
           <p>{current.error}</p>
           <Button variant="secondary" onClick={() => (current.logs.length > 0 ? void loadMore() : setAttempt((n) => n + 1))}>
             ลองอีกครั้ง

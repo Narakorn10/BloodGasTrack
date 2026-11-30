@@ -58,8 +58,8 @@ describe("P1: สร้างสคีมาได้ และมีตาร�
 
 describe("P2: ชื่อหอซ้ำถูกปฏิเสธ และ soft delete", () => {
   it("ชื่อหอซ้ำ (ไม่สนตัวพิมพ์และช่องว่างหัวท้าย) ถูกปฏิเสธ แต่ชื่อว่างก็ไม่รับ", async () => {
-    await addWard("NICU");
-    expect(await failure(db, "INSERT INTO wards(name) VALUES ($1)", [" nicu "])).toMatch(/unique|duplicate/i);
+    await addWard("Test Ward B");
+    expect(await failure(db, "INSERT INTO wards(name) VALUES ($1)", [" test ward b "])).toMatch(/unique|duplicate/i);
     expect(await failure(db, "INSERT INTO wards(name) VALUES ($1)", ["   "])).toMatch(/check constraint/i);
   });
 
@@ -81,7 +81,7 @@ describe("P2: ชื่อหอซ้ำถูกปฏิเสธ และ s
 
 describe("P3: ค่า % เก็บแล้วอ่านได้ตรง และค่านอก 0–100 ถูกปฏิเสธ", () => {
   it("1% เก็บแล้วอ่านได้ 1 (ไม่ใช่ 100) และ 0, 100, NULL รับได้", async () => {
-    const w = await addWard("NICU");
+    const w = await addWard("หอทดสอบ B");
     await db.query("INSERT INTO reagent_status(ward_id, updated_at, reagent_pct, wash_pct, qc_pct) VALUES ($1, now(), 1, 0, 100)", [w]);
     const r = await db.query<{ a: number; b: number; c: number }>("SELECT reagent_pct::float8 AS a, wash_pct::float8 AS b, qc_pct::float8 AS c FROM reagent_status");
     expect(r.rows[0]).toEqual({ a: 1, b: 0, c: 100 });
@@ -90,7 +90,7 @@ describe("P3: ค่า % เก็บแล้วอ่านได้ตรง
   });
 
   it("ค่านอก 0–100 ถูกปฏิเสธทั้ง reagent_status และ audit_log (ทุกชนิดน้ำยา)", async () => {
-    const w = await addWard("NICU");
+    const w = await addWard("หอทดสอบ B");
     for (const col of ["reagent_pct", "wash_pct", "qc_pct"]) {
       for (const bad of [100.01, -0.01, 1000]) {
         expect(await failure(db, `INSERT INTO reagent_status(ward_id, updated_at, ${col}) VALUES ($1, now(), $2)`, [w, bad]), `reagent_status.${col}=${bad}`).toMatch(/check constraint|out of range|overflow/i);
@@ -102,7 +102,7 @@ describe("P3: ค่า % เก็บแล้วอ่านได้ตรง
 
 describe("P4: หอหนึ่งมีสถานะล่าสุดแถวเดียว", () => {
   it("reagent_status ใส่หอเดิมซ้ำไม่ได้ แต่อัปเดตแถวเดิมได้", async () => {
-    const w = await addWard("NICU");
+    const w = await addWard("หอทดสอบ B");
     await db.query("INSERT INTO reagent_status(ward_id, updated_at, reagent_pct) VALUES ($1, now(), 10)", [w]);
     expect(await failure(db, "INSERT INTO reagent_status(ward_id, updated_at, reagent_pct) VALUES ($1, now(), 20)", [w])).toMatch(/unique|duplicate|primary key/i);
     await db.query("UPDATE reagent_status SET reagent_pct = 20 WHERE ward_id = $1", [w]);
@@ -113,7 +113,7 @@ describe("P4: หอหนึ่งมีสถานะล่าสุดแถ
 
 describe("P5: role แอปมีสิทธิ์น้อย ประวัติเพิ่ม/อ่านอย่างเดียว ไม่มีการลบจริง", () => {
   it("role แอปไม่มีสิทธิ์ DELETE ในตารางใดเลย (ไม่ลบจริง)", async () => {
-    const w = await addWard("NICU");
+    const w = await addWard("หอทดสอบ B");
     const u = await addUser("nurse1", w);
     await db.query("INSERT INTO reagent_status(ward_id, updated_at) VALUES ($1, now())", [w]);
     await db.query("INSERT INTO audit_log(id, ward_id, occurred_at, source) VALUES ('legacy-2', $1, now(), 'sheet_import')", [w]);
@@ -127,7 +127,7 @@ describe("P5: role แอปมีสิทธิ์น้อย ประวั
   });
 
   it("role แอปเพิ่ม/อ่าน audit_log ได้ แต่แก้ไขไม่ได้ (ตาราง login_attempts และ alert_digests ก็เพิ่ม/อ่านอย่างเดียว)", async () => {
-    const w = await addWard("NICU");
+    const w = await addWard("หอทดสอบ B");
     await asApp(db, async () => {
       await db.query("INSERT INTO audit_log(id, ward_id, occurred_at, source) VALUES ('web-1', $1, now(), 'web')", [w]);
       const r = await db.query("SELECT id FROM audit_log");
@@ -141,7 +141,7 @@ describe("P5: role แอปมีสิทธิ์น้อย ประวั
   });
 
   it("role แอปอัปเดตสถานะน้ำยาได้ แต่สร้าง/ลบตารางไม่ได้", async () => {
-    const w = await addWard("NICU");
+    const w = await addWard("หอทดสอบ B");
     await db.query("INSERT INTO reagent_status(ward_id, updated_at, reagent_pct) VALUES ($1, now(), 5)", [w]);
     await asApp(db, async () => {
       await db.query("UPDATE reagent_status SET reagent_pct = 6 WHERE ward_id = $1", [w]);
@@ -188,11 +188,11 @@ describe("V2: import_raw ไม่รับคีย์ Password ในทุก
   });
 
   it("รับแถว Users ที่ไม่มี Password และหัวคอลัมน์จริงทุกชีต (ต้องไม่ปฏิเสธผิด)", async () => {
-    const users = { Username: "u", FullName: "F", Role: "nurse", Active: "TRUE", Ward: "NICU", Company: "" };
+    const users = { Username: "u", FullName: "F", Role: "nurse", Active: "TRUE", Ward: "หอทดสอบ B", Company: "" };
     expect(await insertRaw("Users", JSON.stringify(users), 2)).toBeNull();
-    expect(await insertRaw("Wards", JSON.stringify({ Ward: "NICU" }), 2)).toBeNull();
+    expect(await insertRaw("Wards", JSON.stringify({ Ward: "หอทดสอบ B" }), 2)).toBeNull();
     const records = {
-      Timestamp: "2026-01-01T00:00:00.000Z", Ward: "NICU", Worker: "w", "Reagent (%)": 42, "Reagent Expiry": "2027-01-01", "Wash (%)": 1, "Wash Expiry": "", "QC (%)": 50, "QC Expiry": "",
+      Timestamp: "2026-01-01T00:00:00.000Z", Ward: "หอทดสอบ B", Worker: "w", "Reagent (%)": 42, "Reagent Expiry": "2027-01-01", "Wash (%)": 1, "Wash Expiry": "", "QC (%)": 50, "QC Expiry": "",
       Comment: "", Deprotein: "ไม่ได้ทำ", Condition: "ไม่ได้ทำ", Waste: "ไม่ได้ทิ้ง Waste", "Reagent Lot": "L1", "Wash Lot": "", "QC Lot": "", "Reagent Changed At": "", "Wash Changed At": "", "QC Changed At": "",
       "Service Visit": false, "Service Company": "", "Service Technician": "", "Service Work": "", "Service PM Performed": false, "Service Reagent Changed": false, "Service Wash Changed": false, "Service QC Changed": false,
       "Log ID": "x", "Actor Username": "u", "Actor Name": "n", "Event Types": "[]", "Changes JSON": "[]", "Schema Version": 2,
@@ -210,7 +210,7 @@ describe("V2: import_raw ไม่รับคีย์ Password ในทุก
 
 describe("V3: Waste ใช้กฎเดียวกันทั้ง audit_log และ reagent_status", () => {
   it("ค่า Waste นอกสองค่าที่กำหนดถูกปฏิเสธในทั้งสองตาราง และสองค่าที่กำหนดรับได้", async () => {
-    const w = await addWard("NICU");
+    const w = await addWard("หอทดสอบ B");
     for (const bad of ["อื่น ๆ", "", "ทิ้ง waste"]) {
       expect(await failure(db, "INSERT INTO audit_log(id, ward_id, occurred_at, source, waste) VALUES ('legacy-9', $1, now(), 'sheet_import', $2)", [w, bad]), `audit_log ${bad}`).toMatch(/check constraint/i);
       expect(await failure(db, "INSERT INTO reagent_status(ward_id, updated_at, waste) VALUES ($1, now(), $2)", [w, bad]), `reagent_status ${bad}`).toMatch(/check constraint/i);
@@ -222,7 +222,7 @@ describe("V3: Waste ใช้กฎเดียวกันทั้ง audit_lo
 
 describe("V4: audit_log.id เป็นข้อความ รับ legacy-<เลขแถว>", () => {
   it("รับ legacy-12 แต่ไม่รับ id ว่าง และ id ซ้ำ", async () => {
-    const w = await addWard("NICU");
+    const w = await addWard("หอทดสอบ B");
     const ins = (id: string) => failure(db, "INSERT INTO audit_log(id, ward_id, occurred_at, source) VALUES ($1, $2, now(), 'sheet_import')", [id, w]);
     expect(await ins("legacy-12")).toBeNull();
     expect(await ins("legacy-12")).toMatch(/duplicate|unique|primary key/i);

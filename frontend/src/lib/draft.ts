@@ -36,6 +36,8 @@ export interface RecordDraft {
   waste: Waste;
   comment: string;
   requestId: string;
+  /** เคยส่งด้วย requestId นี้แล้ว (ผลอาจไม่ชัดเจน เช่น timeout); แก้ค่าหลังจากนี้ต้องใช้ requestId ใหม่ */
+  sent?: boolean;
 }
 
 const field = <T,>(value: T | null, source: FieldSource): DraftField<T> => ({ value, source, needsReview: false });
@@ -58,8 +60,23 @@ export function draftFromLastRecord(ward: string, last: BloodGasRecord | null): 
   };
 }
 
+/** แก้ร่างหลังเคยส่งแล้ว = คำขอใหม่: หมุน requestId และล้างเครื่องหมายส่งแล้ว (เซิร์ฟเวอร์ถือ requestId เดิม = คำขอเดิมแม้ค่าต่าง) */
+function touch(d: RecordDraft): RecordDraft {
+  return d.sent ? { ...d, sent: false, requestId: crypto.randomUUID() } : d;
+}
+
+/** ทำเครื่องหมายว่ากำลังส่งด้วย requestId นี้ (ลองซ้ำโดยไม่แก้ค่า ใช้ id เดิม = ไม่บันทึกซ้ำ) */
+export function markDraftSent(d: RecordDraft): RecordDraft {
+  return { ...d, sent: true };
+}
+
+/** แก้ช่องที่ไม่ใช่ช่องอ่านค่า (ธง, Waste, หมายเหตุ) พร้อมกฎหมุน requestId */
+export function editDraft(d: RecordDraft, patch: Partial<Pick<RecordDraft, "reagentPackChanged" | "washPackChanged" | "qcPackChanged" | "deprotein" | "condition" | "waste" | "comment">>): RecordDraft {
+  return { ...touch(d), ...patch };
+}
+
 function withField(d: RecordDraft, key: ReadingKey, value: string | number, source: FieldSource): RecordDraft {
-  return { ...d, [key]: { value, source, needsReview: source === "ocr" } };
+  return { ...touch(d), [key]: { value, source, needsReview: source === "ocr" } };
 }
 
 /** ระยะ 2: เติมค่าที่อ่านได้ลงร่าง; ช่องที่ไม่ได้ค่า (null/undefined/ว่าง) คงเดิม; ocr → needsReview เฉพาะช่องที่ได้ค่า */
@@ -232,7 +249,7 @@ function isRecordDraft(v: unknown, ward: string): v is RecordDraft {
   if (typeof v !== "object" || v === null) return false;
   const d = v as Record<string, unknown>;
   return (
-    d.ward === ward && typeof d.requestId === "string" && typeof d.comment === "string" &&
+    d.ward === ward && typeof d.requestId === "string" && typeof d.comment === "string" && (d.sent === undefined || typeof d.sent === "boolean") &&
     (d.waste === "ทิ้ง Waste" || d.waste === DEFAULT_WASTE) &&
     READING_KEYS.every((k) => isDraftField(d[k])) &&
     ["reagentPackChanged", "washPackChanged", "qcPackChanged", "deprotein", "condition"].every((k) => typeof d[k] === "boolean")

@@ -36,9 +36,19 @@ export function ServiceReportForm({ user, onSent }: ServiceReportFormProps) {
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState("");
   const savingRef = useRef(false);
+  const sentRef = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
 
   const errors = { ward: ward ? "" : "กรุณาเลือกหอ", work: work.trim() ? "" : "กรุณาระบุงานที่ทำ" };
+
+  // แก้ข้อมูลหลังเคยส่งแล้ว (ผลอาจไม่ชัดเจน) = คำขอใหม่ ต้องใช้ requestId ใหม่; ลองซ้ำโดยไม่แก้ใช้ id เดิม
+  function edit(apply: () => void) {
+    if (sentRef.current) {
+      sentRef.current = false;
+      setRequestId(crypto.randomUUID());
+    }
+    apply();
+  }
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -57,6 +67,7 @@ export function ServiceReportForm({ user, onSent }: ServiceReportFormProps) {
     savingRef.current = true;
     setBusy(true);
     setSaveError("");
+    sentRef.current = true;
     const res = await api.post("saveServiceReport", { data: { ward, serviceWork: work.trim(), comment: comment.trim(), ...checks, requestId } });
     if (res.success) {
       setWork("");
@@ -65,6 +76,7 @@ export function ServiceReportForm({ user, onSent }: ServiceReportFormProps) {
       setWard(single);
       setShowErrors(false);
       setReviewing(false);
+      sentRef.current = false;
       setRequestId(crypto.randomUUID());
       onSent();
     } else {
@@ -90,7 +102,7 @@ export function ServiceReportForm({ user, onSent }: ServiceReportFormProps) {
           <p className="text-lg font-semibold">{single}</p>
         ) : (
           <Field label="หอ" error={showErrors ? errors.ward : ""}>
-            <select name="ward" className={inputClass} value={ward} onChange={(e) => setWard(e.target.value)}>
+            <select name="ward" className={inputClass} value={ward} onChange={(e) => edit(() => setWard(e.target.value))}>
               <option value="">เลือกหอ</option>
               {user.wards.map((w) => (
                 <option key={w} value={w}>
@@ -101,18 +113,18 @@ export function ServiceReportForm({ user, onSent }: ServiceReportFormProps) {
           </Field>
         )}
         <Field label="งานที่ทำ" error={showErrors ? errors.work : ""}>
-          <textarea name="serviceWork" className={`${inputClass} min-h-28`} rows={4} value={work} onChange={(e) => setWork(e.target.value)} />
+          <textarea name="serviceWork" className={`${inputClass} min-h-28`} rows={4} value={work} onChange={(e) => edit(() => setWork(e.target.value))} />
         </Field>
         <div className="flex flex-col">
           {CHECKS.map((c) => (
             <label key={c.key} className="flex min-h-11 items-center gap-3">
-              <input type="checkbox" className="size-5 accent-primary" checked={checks[c.key]} onChange={(e) => setChecks({ ...checks, [c.key]: e.target.checked })} />
+              <input type="checkbox" className="size-5 accent-primary" checked={checks[c.key]} onChange={(e) => edit(() => setChecks({ ...checks, [c.key]: e.target.checked }))} />
               {c.label}
             </label>
           ))}
         </div>
         <Field label="หมายเหตุ">
-          <textarea className={`${inputClass} min-h-20`} rows={2} value={comment} onChange={(e) => setComment(e.target.value)} />
+          <textarea className={`${inputClass} min-h-20`} rows={2} value={comment} onChange={(e) => edit(() => setComment(e.target.value))} />
         </Field>
       </div>
 

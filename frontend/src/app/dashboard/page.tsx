@@ -88,7 +88,7 @@ export default function DashboardPage() {
         </p>
       )}
       {state === "error" && (
-        <div role="alert" className="flex flex-col items-start gap-3 rounded-card border border-danger bg-danger-soft p-4 text-danger">
+        <div role="alert" className="flex flex-col items-start gap-3 rounded-card border border-danger bg-danger-soft p-4 text-danger-text">
           <p>{error}</p>
           <Button variant="secondary" onClick={() => setAttempt((n) => n + 1)}>
             ลองอีกครั้ง

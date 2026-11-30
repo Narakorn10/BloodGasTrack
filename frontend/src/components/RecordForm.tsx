@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 import { api } from "@/lib/api";
 import {
-  clearDraftLocally, draftFromLastRecord, draftToSavePayload, READING_KEYS, saveDraftLocally, setDraftField, validateDraft, warnDraft,
+  clearDraftLocally, draftFromLastRecord, draftToSavePayload, editDraft, markDraftSent, READING_KEYS, saveDraftLocally, setDraftField, validateDraft, warnDraft,
   type ReadingKey, type RecordDraft, type Waste,
 } from "@/lib/draft";
 import { setFlash } from "@/lib/flash";
@@ -78,8 +78,11 @@ export function RecordForm({ ward, last, initialDraft = null }: RecordFormProps)
     savingRef.current = true;
     setBusy(true);
     setSaveError("");
-    saveDraftLocally(draft);
-    const res = await api.post("saveRecord", { data: draftToSavePayload(draft) });
+    // เก็บว่าเคยส่งด้วย requestId นี้แล้ว (ลงเครื่องด้วย): ถ้าผลไม่ชัดเจนแล้วผู้ใช้แก้ค่า จะได้ requestId ใหม่
+    const sending = markDraftSent(draft);
+    setDraft(sending);
+    saveDraftLocally(sending);
+    const res = await api.post("saveRecord", { data: draftToSavePayload(sending) });
     if (res.success) {
       clearDraftLocally(ward);
       setFlash("บันทึกแล้ว");
@@ -126,7 +129,7 @@ export function RecordForm({ ward, last, initialDraft = null }: RecordFormProps)
         <div className="flex flex-col gap-1 border-t border-border p-4">
           {FLAGS.map((f) => (
             <label key={f.key} className="flex min-h-11 items-center gap-3">
-              <input type="checkbox" className="size-5 accent-primary" checked={draft[f.key]} onChange={(e) => commit({ ...draft, [f.key]: e.target.checked })} />
+              <input type="checkbox" className="size-5 accent-primary" checked={draft[f.key]} onChange={(e) => commit(editDraft(draft, { [f.key]: e.target.checked }))} />
               {f.label}
             </label>
           ))}
@@ -135,13 +138,13 @@ export function RecordForm({ ward, last, initialDraft = null }: RecordFormProps)
               type="checkbox"
               className="size-5 accent-primary"
               checked={draft.waste === "ทิ้ง Waste"}
-              onChange={(e) => commit({ ...draft, waste: (e.target.checked ? "ทิ้ง Waste" : "ไม่ได้ทิ้ง Waste") satisfies Waste })}
+              onChange={(e) => commit(editDraft(draft, { waste: (e.target.checked ? "ทิ้ง Waste" : "ไม่ได้ทิ้ง Waste") satisfies Waste }))}
             />
             ทิ้ง Waste ในรอบนี้
           </label>
           <div className="mt-3">
             <Field label="หมายเหตุ">
-              <textarea className={`${inputClass} min-h-24`} rows={3} value={draft.comment} onChange={(e) => commit({ ...draft, comment: e.target.value })} />
+              <textarea className={`${inputClass} min-h-24`} rows={3} value={draft.comment} onChange={(e) => commit(editDraft(draft, { comment: e.target.value }))} />
             </Field>
           </div>
         </div>

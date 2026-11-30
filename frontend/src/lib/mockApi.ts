@@ -117,7 +117,7 @@ export function mockPost(action: string, payload: Payload): ApiResponse {
           username: "technician",
           fullName: "ช่างทดสอบ (Mock)",
           role: "technician",
-          ward: "อายุรกรรมชาย 2",
+          ward: "หอทดสอบ A",
           company: "บริษัทตัวอย่าง (Mock)",
         },
         sessionToken: "mock-technician-session",

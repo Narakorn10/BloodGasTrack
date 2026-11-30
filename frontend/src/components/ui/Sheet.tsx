@@ -42,7 +42,7 @@ export function Sheet({ title, subtitle, busy, error, confirmDisabled = false, o
           </div>
           {children}
           {error && (
-            <p role="alert" className="rounded-control border border-danger bg-danger-soft px-3.5 py-2.5 text-danger">
+            <p role="alert" className="rounded-control border border-danger bg-danger-soft px-3.5 py-2.5 text-danger-text">
               {error}
             </p>
           )}

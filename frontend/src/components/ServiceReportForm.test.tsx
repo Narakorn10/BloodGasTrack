@@ -124,6 +124,30 @@ describe("ServiceReportForm", () => {
     expect(ids[0]).toBe(ids[1]);
   });
 
+  it("ล้มแบบกำกวม → กลับไปแก้ → ยืนยัน: requestId ใหม่ ข้อความที่แก้ไม่หาย; ไม่แก้ → requestId เดิม", async () => {
+    const u = userEvent.setup();
+    post.mockResolvedValueOnce({ success: false, message: "NETWORK_ERROR" }).mockResolvedValueOnce({ success: false, message: "NETWORK_ERROR" });
+    setup();
+    await u.type(screen.getByLabelText("งานที่ทำ"), "งานแรก");
+    await submit(u);
+    await u.click(screen.getByRole("button", { name: "ยืนยันบันทึก" }));
+    await screen.findByRole("alert");
+    await u.click(screen.getByRole("button", { name: "กลับไปแก้" }));
+    await submit(u);
+    await u.click(screen.getByRole("button", { name: "ยืนยันบันทึก" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    await screen.findByRole("alert");
+    await u.click(screen.getByRole("button", { name: "กลับไปแก้" }));
+    await u.type(screen.getByLabelText("งานที่ทำ"), " และงานที่สอง");
+    await submit(u);
+    await u.click(screen.getByRole("button", { name: "ยืนยันบันทึก" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+    const d = post.mock.calls.map((c) => (c[1] as { data: { requestId: string; serviceWork: string } }).data);
+    expect(d[1].requestId).toBe(d[0].requestId);
+    expect(d[2].requestId).not.toBe(d[0].requestId);
+    expect(d[2].serviceWork).toBe("งานแรก และงานที่สอง");
+  });
+
   it("ปุ่มส่งอยู่ในแถบติดล่างจอ", () => {
     setup();
     expect(screen.getByRole("button", { name: "ตรวจและส่งรายงาน" }).parentElement!.className).toContain("sticky");
