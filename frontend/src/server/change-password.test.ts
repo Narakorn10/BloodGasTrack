@@ -236,6 +236,32 @@ describe("ผู้ใช้เดิม (bcrypt ตรง ๆ / legacy_sha256) 
   });
 });
 
+describe("requestId ต้องผูกกับผู้กระทำ + action", () => {
+  const seedAudit = async (id: string, actor: number, action: string) =>
+    pg.query("INSERT INTO admin_audit(id, actor_user_id, action) VALUES ($1, $2, $3)", [id, actor, action]);
+
+  it("requestId ที่เป็นของ action อื่นของผู้ใช้เดิม หรือของผู้ใช้อื่น → Invalid requestId, ไม่เปลี่ยนรหัส, ไม่นับครั้งผิด", async () => {
+    const w = await who("nurse1");
+    const other = await who("nurse2");
+    const before = await userRow(w.userId);
+    const mine = rid();
+    const theirs = rid();
+    await seedAudit(mine, w.userId, "user_update");
+    await seedAudit(theirs, other.userId, "self_change_password");
+    for (const requestId of [mine, theirs]) await expect(change(w, { requestId })).rejects.toThrow("Invalid requestId");
+    expect(await userRow(w.userId)).toEqual(before);
+    expect(await login(db, "nurse1", CURRENT, opts)).toMatchObject({ success: true });
+    expect((await pg.query("SELECT 1 FROM login_attempts WHERE success = false")).rows).toHaveLength(0);
+  });
+
+  it("requestId ของ self_change_password ของตัวเองยังคืน success (ส่งซ้ำ) ได้", async () => {
+    const w = await who("nurse1");
+    const id = rid();
+    await change(w, { requestId: id });
+    expect(await change(w, { requestId: id })).toEqual({ success: true });
+  });
+});
+
 describe("rpc: session ที่ต้องเปลี่ยนรหัสใช้ได้แค่ changePassword กับ logout", () => {
   it("action อื่นทั้งหมดได้ Password change required (ไม่ใช่ Unauthorized)", async () => {
     const w = await who("nurse1", { tempMinutes: 60 });

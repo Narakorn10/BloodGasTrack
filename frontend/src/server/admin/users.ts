@@ -7,7 +7,7 @@ import { findWard } from "../actions/wards";
 import { assertNotLastAdmin, normalizeRequestId, requireAdmin, withAdminTx } from "./guard";
 import { writeAdminAudit, type AdminAuditChange } from "./audit";
 import { generateTempPassword } from "./temp-password";
-import { TEMP_PASSWORD_TTL_HOURS, USERNAME_MAX_LENGTH, USERNAME_MIN_LENGTH, USERNAME_PATTERN } from "./policy";
+import { CONTROL_CHARS, TEMP_PASSWORD_TTL_HOURS, USERNAME_MAX_LENGTH, USERNAME_MIN_LENGTH, USERNAME_PATTERN } from "./policy";
 
 type Role = "admin" | "technician" | "ward";
 type Body = Record<string, unknown>;
@@ -39,6 +39,7 @@ function parseRole(raw: unknown): Role {
 }
 
 function parseFullName(raw: unknown): string {
+  if (typeof raw === "string" && CONTROL_CHARS.test(raw)) throw new RpcError("Full name contains invalid characters");
   const name = typeof raw === "string" ? raw.trim() : "";
   if (name === "") throw new RpcError("Full name is required");
   if ([...name].length > MAX_NAME_LENGTH) throw new RpcError("Full name is too long");
@@ -46,6 +47,7 @@ function parseFullName(raw: unknown): string {
 }
 
 function parseCompany(raw: unknown): string {
+  if (typeof raw === "string" && CONTROL_CHARS.test(raw)) throw new RpcError("Company contains invalid characters");
   const company = typeof raw === "string" ? raw.trim() : "";
   if ([...company].length > MAX_NAME_LENGTH) throw new RpcError("Company is too long");
   return company;
@@ -187,7 +189,7 @@ export async function adminCreateUser(db: Db, actor: SessionUser, body: Body, op
   const company = parseCompany(body.company);
   const requestId = normalizeRequestId(body.requestId);
 
-  const result = await withAdminTx(db, requestId, async (tx) => {
+  const result = await withAdminTx(db, requestId, { actorUserId: actor.id, actions: ["user_create"] }, async (tx) => {
     const placement = await resolvePlacement(tx, role, { ward: body.ward, wards: body.wards });
     const dup = await tx.query("SELECT 1 FROM users WHERE username_key = lower(btrim($1)) AND deleted_at IS NULL", [username]);
     if (dup.rows.length > 0) throw new RpcError("Username already exists");
@@ -224,7 +226,7 @@ export async function adminUpdateUser(db: Db, actor: SessionUser, body: Body) {
   const role = body.role === undefined ? undefined : parseRole(body.role);
   const requestId = normalizeRequestId(body.requestId);
 
-  const result = await withAdminTx(db, requestId, async (tx) => {
+  const result = await withAdminTx(db, requestId, { actorUserId: actor.id, actions: ["user_update"] }, async (tx) => {
     const cur = await loadTarget(tx, userId);
     const nextRole = role ?? cur.role;
     const roleChanged = nextRole !== cur.role;
@@ -268,7 +270,7 @@ export async function adminSetUserActive(db: Db, actor: SessionUser, body: Body)
   const active = body.active;
   const requestId = normalizeRequestId(body.requestId);
 
-  const result = await withAdminTx(db, requestId, async (tx) => {
+  const result = await withAdminTx(db, requestId, { actorUserId: actor.id, actions: ["user_activate", "user_deactivate"] }, async (tx) => {
     const cur = await loadTarget(tx, userId);
     if (cur.id === actor.id) throw new RpcError(OWN_ACCOUNT);
     if (cur.active === active) return { success: true as const };
@@ -291,7 +293,7 @@ export async function adminResetPassword(db: Db, actor: SessionUser, body: Body,
   const userId = parseUserId(body.userId);
   const requestId = normalizeRequestId(body.requestId);
 
-  const result = await withAdminTx(db, requestId, async (tx) => {
+  const result = await withAdminTx(db, requestId, { actorUserId: actor.id, actions: ["user_reset_password"] }, async (tx) => {
     const cur = await loadTarget(tx, userId);
     const temporaryPassword = await issueTempPassword(tx, cur.id, opts.bcryptCost ?? BCRYPT_COST);
     await revokeAllSessions(tx, cur.id);

@@ -185,6 +185,56 @@ describe("adminCreateUser: ตรวจข้อมูลเข้า", () => {
   });
 });
 
+describe("อักขระควบคุมในช่องข้อความ (เช่น NUL) ถูกปฏิเสธด้วยข้อความชัดเจน ไม่ใช่ Internal error", () => {
+  const BAD = ["a\u0000b", "\u0000", "ชื่อ\nขึ้นบรรทัดใหม่", "แท็บ\tนี้", "x\u007fy", "x\u0085y"];
+  it.each(BAD)("fullName %j → Full name contains invalid characters", async (bad) => {
+    const a = await actor("admin1");
+    await expect(create(a, { fullName: bad })).rejects.toThrow("Full name contains invalid characters");
+    const u = await seedUser(db, { username: "ward1", role: "ward", ward: icu });
+    await expect(update(a, u, { fullName: bad })).rejects.toThrow("Full name contains invalid characters");
+  });
+  it.each(BAD)("company %j → Company contains invalid characters", async (bad) => {
+    const a = await actor("admin1");
+    await expect(create(a, { company: bad })).rejects.toThrow("Company contains invalid characters");
+    const u = await seedUser(db, { username: "ward1", role: "ward", ward: icu });
+    await expect(update(a, u, { company: bad })).rejects.toThrow("Company contains invalid characters");
+  });
+  it("ผ่าน dispatch ได้ข้อความตรวจสอบ (ไม่ใช่ Internal error) และไม่มีผู้ใช้ถูกสร้าง", async () => {
+    const a = await actor("admin1");
+    const res = await dispatch(db, { action: "adminCreateUser", sessionToken: a.token, username: "newbie", fullName: "a\u0000b", role: "ward", ward: "ICU", requestId: rid() });
+    expect(res).toEqual({ success: false, message: "Full name contains invalid characters" });
+    expect((await pg.query("SELECT 1 FROM users WHERE username = 'newbie'")).rows).toHaveLength(0);
+  });
+  it("ภาษาไทย (สระ/วรรณยุกต์) และช่องว่างธรรมดาในชื่อยังผ่าน", async () => {
+    const a = await actor("admin1");
+    await expect(create(a, { fullName: "สมชาย ใจดี", company: "บริษัท ตัวอย่าง จำกัด" })).resolves.toMatchObject({ success: true });
+  });
+});
+
+describe("requestId ผูกกับผู้กระทำ + action", () => {
+  it("แอดมินคนอื่นหรือ action อื่นใช้ requestId ที่เคยสำเร็จแล้ว → Invalid requestId (ไม่ตอบ alreadyDone, ไม่เขียน)", async () => {
+    const a = await actor("admin1");
+    const b = await actor("admin2");
+    const id = rid();
+    const made = await create(a, { requestId: id });
+    await expect(create(b, { requestId: id, username: "another" })).rejects.toThrow("Invalid requestId");
+    await expect(adminResetPassword(db, a.user, { userId: made.userId, requestId: id }, opts)).rejects.toThrow("Invalid requestId");
+    await expect(setActive(a, made.userId, false, id)).rejects.toThrow("Invalid requestId");
+    expect((await row(made.userId)).active).toBe(true);
+    expect((await pg.query("SELECT 1 FROM users WHERE username = 'another'")).rows).toHaveLength(0);
+    expect(await audits()).toHaveLength(1);
+  });
+  it("setActive: requestId ของ deactivate ใช้กับ activate ซ้ำได้ (กลุ่ม action เดียวกัน) แต่ผู้กระทำอื่นไม่ได้", async () => {
+    const a = await actor("admin1");
+    const b = await actor("admin2");
+    const u = await seedUser(db, { username: "ward1", role: "ward", ward: icu });
+    const id = rid();
+    await setActive(a, u, false, id);
+    expect(await setActive(a, u, false, id)).toEqual({ success: true, alreadyDone: true });
+    await expect(setActive(b, u, false, id)).rejects.toThrow("Invalid requestId");
+  });
+});
+
 describe("adminCreateUser: สำเร็จ", () => {
   it("ward: ผูกหอเดียว, ไม่มี user_wards, ได้รหัสชั่วคราวตามกฎและล็อกอินได้จริงพร้อมถูกบังคับเปลี่ยนรหัส", async () => {
     const a = await actor("admin1");

@@ -3,6 +3,7 @@ import type { SessionUser } from "../auth";
 import { RpcError } from "../errors";
 import { normalizeRequestId, requireAdmin, withAdminTx } from "./guard";
 import { writeAdminAudit } from "./audit";
+import { CONTROL_CHARS } from "./policy";
 
 type Body = Record<string, unknown>;
 
@@ -15,6 +16,7 @@ function parseWardId(raw: unknown): number {
 
 // ชื่อหอเก็บแบบตัดช่องว่างหัวท้าย (ความยาวนับเป็นตัวอักษร)
 function parseWardName(raw: unknown): string {
+  if (typeof raw === "string" && CONTROL_CHARS.test(raw)) throw new RpcError("Ward name contains invalid characters");
   const name = typeof raw === "string" ? raw.trim() : "";
   if (name === "") throw new RpcError("Ward name is required");
   if ([...name].length > MAX_WARD_NAME_LENGTH) throw new RpcError("Ward name is too long");
@@ -65,7 +67,7 @@ export async function adminCreateWard(db: Db, actor: SessionUser, body: Body) {
   const name = parseWardName(body.name);
   const requestId = normalizeRequestId(body.requestId);
 
-  const result = await withAdminTx(db, requestId, async (tx) => {
+  const result = await withAdminTx(db, requestId, { actorUserId: actor.id, actions: ["ward_create"] }, async (tx) => {
     await assertNameFree(tx, name, 0);
     // in_wards_sheet = true: แอดมินเห็นเฉพาะหอที่ตั้งค่านี้ (auth.ts) ถ้าไม่ตั้ง หอใหม่จะหายจากรายการ
     const { rows } = await tx.query("INSERT INTO wards (name, in_wards_sheet) VALUES ($1, true) RETURNING id", [name]);
@@ -85,7 +87,7 @@ export async function adminRenameWard(db: Db, actor: SessionUser, body: Body) {
   const name = parseWardName(body.name);
   const requestId = normalizeRequestId(body.requestId);
 
-  const result = await withAdminTx(db, requestId, async (tx) => {
+  const result = await withAdminTx(db, requestId, { actorUserId: actor.id, actions: ["ward_rename"] }, async (tx) => {
     const ward = await loadWard(tx, wardId);
     if (!ward.active) throw new RpcError("Ward is closed");
     if (ward.name === name) return { success: true as const };
@@ -105,7 +107,7 @@ export async function adminSetWardActive(db: Db, actor: SessionUser, body: Body)
   const active = body.active;
   const requestId = normalizeRequestId(body.requestId);
 
-  const result = await withAdminTx(db, requestId, async (tx) => {
+  const result = await withAdminTx(db, requestId, { actorUserId: actor.id, actions: ["ward_reopen", "ward_close"] }, async (tx) => {
     const ward = await loadWard(tx, wardId);
     if (ward.active === active) return { success: true as const };
     if (active) {

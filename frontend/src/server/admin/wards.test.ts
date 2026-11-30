@@ -59,6 +59,33 @@ describe("สิทธิ์: ต้องเป็นแอดมินทุ�
   });
 });
 
+describe("อักขระควบคุมในชื่อหอ (เช่น NUL) ถูกปฏิเสธ ไม่ใช่ Internal error", () => {
+  it.each(["a\u0000b", "\u0000", "หอ\nใหม่", "หอ\tใหม่", "x\u007fy"])("ชื่อหอ %j → Ward name contains invalid characters", async (bad) => {
+    const a = await actor("admin1");
+    await expect(create(a, bad)).rejects.toThrow("Ward name contains invalid characters");
+    await expect(rename(a, icu, bad)).rejects.toThrow("Ward name contains invalid characters");
+    expect((await wardRow(icu)).name).toBe("ICU");
+  });
+  it("ผ่าน dispatch ได้ข้อความตรวจสอบ", async () => {
+    const a = await actor("admin1");
+    expect(await call(a.token, "adminCreateWard", { name: "a\u0000b", requestId: rid() })).toEqual({ success: false, message: "Ward name contains invalid characters" });
+  });
+});
+
+describe("requestId ผูกกับผู้กระทำ + action", () => {
+  it("แอดมินคนอื่นหรือ action อื่นใช้ requestId เดิม → Invalid requestId และไม่เขียน", async () => {
+    const a = await actor("admin1");
+    const b = await actor("admin2");
+    const id = rid();
+    const r = await create(a, "NewWard", id);
+    await expect(create(b, "Other", id)).rejects.toThrow("Invalid requestId");
+    await expect(rename(a, r.wardId, "Renamed", id)).rejects.toThrow("Invalid requestId");
+    await expect(setActive(a, r.wardId, false, id)).rejects.toThrow("Invalid requestId");
+    expect((await wardRow(r.wardId)).name).toBe("NewWard");
+    expect(await audits()).toHaveLength(1);
+  });
+});
+
 describe("adminListWards", () => {
   it("คืนจำนวนผู้ใช้หอ/ช่าง (นับเฉพาะที่ใช้งานอยู่) วันที่บันทึกล่าสุด และสถานะเปิด/ปิด", async () => {
     const a = await actor("admin1");

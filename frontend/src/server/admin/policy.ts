@@ -18,3 +18,6 @@ export const USERNAME_MAX_LENGTH = 32;
 
 // กุญแจ advisory lock ตัวเดียวที่ทุก action แอดมินใช้ร่วมกัน (กันแอดมิน 2 คนแก้พร้อมกันจนเหลือแอดมิน 0 คน)
 export const ADMIN_LOCK_KEY = [2001, 0] as const;
+
+// อักขระควบคุม (NUL, ขึ้นบรรทัดใหม่, แท็บ, DEL ฯลฯ) ไม่รับในช่องข้อความที่แอดมินกรอก (ชื่อ, บริษัท, ชื่อหอ): NUL ทำให้ Postgres ล้ม
+export const CONTROL_CHARS = /\p{Cc}/u;

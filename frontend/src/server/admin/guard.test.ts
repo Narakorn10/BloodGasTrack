@@ -29,13 +29,16 @@ const sessionUser = (role: SessionUser["role"]): SessionUser => ({
   mustChangePassword: false,
 });
 
+// ผู้ใช้คนแรกของฐานเทสต์ id = 1 ทุกครั้ง; binding ผูก requestId กับผู้กระทำ + action
+const bind = (actorUserId = 1, ...actions: Array<"ward_create" | "ward_rename">) => ({ actorUserId, actions: actions.length ? actions : (["ward_create"] as const) });
 let counter = 0;
 const newId = () => `00000000-0000-4000-8000-${String(++counter).padStart(12, "0")}`;
 
-async function addUser(username: string, role: "admin" | "technician" | "ward", active = true): Promise<number> {
+const FAKE_HASH = "$2b$10$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ01234"; // รูปแบบสมมติ
+async function addUser(username: string, role: "admin" | "technician" | "ward", active = true, state: "bcrypt" | "must_reset" = "bcrypt"): Promise<number> {
   const r = await pg.query<{ id: number }>(
-    "INSERT INTO users(username, password_state, role, active) VALUES ($1, 'must_reset', $2, $3) RETURNING id",
-    [username, role, active],
+    "INSERT INTO users(username, password_state, password_hash, role, active) VALUES ($1, $2, $3, $4, $5) RETURNING id",
+    [username, state, state === "bcrypt" ? FAKE_HASH : null, role, active],
   );
   return Number(r.rows[0].id);
 }
@@ -54,7 +57,7 @@ describe("withAdminTx", () => {
   it("requestId ที่ไม่ใช่ UUID → Invalid requestId และไม่รัน fn", async () => {
     const fn = vi.fn(async () => "ok");
     for (const bad of [undefined, null, 123, "", "abc", "00000000-0000-4000-8000-00000000000", `${newId()}x`, {}]) {
-      await expect(withAdminTx(db, bad, fn), String(bad)).rejects.toThrow(new RpcError("Invalid requestId"));
+      await expect(withAdminTx(db, bad, bind(), fn), String(bad)).rejects.toThrow(new RpcError("Invalid requestId"));
     }
     expect(fn).not.toHaveBeenCalled();
   });
@@ -62,7 +65,7 @@ describe("withAdminTx", () => {
   it("requestId ใหม่ → รัน fn และคืนผลของ fn", async () => {
     const actor = await addUser("admin1", "admin");
     const id = newId();
-    const result = await withAdminTx(db, id, async (tx) => {
+    const result = await withAdminTx(db, id, bind(), async (tx) => {
       await writeAdminAudit(tx, { id, actorUserId: actor, action: "ward_create", changes: [] });
       return { done: 1 };
     });
@@ -72,13 +75,13 @@ describe("withAdminTx", () => {
   it("requestId ซ้ำ (มี admin_audit.id แล้ว) → alreadyDone และไม่รัน fn", async () => {
     const actor = await addUser("admin1", "admin");
     const id = newId();
-    const run = vi.fn(async (tx: Parameters<Parameters<typeof withAdminTx>[2]>[0]) => {
+    const run = vi.fn(async (tx: Parameters<Parameters<typeof withAdminTx>[3]>[0]) => {
       await writeAdminAudit(tx, { id, actorUserId: actor, action: "ward_create", changes: [] });
       return "first";
     });
-    expect(await withAdminTx(db, id, run)).toBe("first");
+    expect(await withAdminTx(db, id, bind(), run)).toBe("first");
     const second = vi.fn(async () => "second");
-    expect(await withAdminTx(db, id, second)).toEqual({ alreadyDone: true });
+    expect(await withAdminTx(db, id, bind(), second)).toEqual({ alreadyDone: true });
     expect(second).not.toHaveBeenCalled();
     expect((await pg.query("SELECT 1 FROM admin_audit")).rows).toHaveLength(1);
   });
@@ -86,9 +89,9 @@ describe("withAdminTx", () => {
   it("UUID พิมพ์ใหญ่ถือเป็น requestId เดียวกับพิมพ์เล็ก", async () => {
     const actor = await addUser("admin1", "admin");
     const id = newId();
-    await withAdminTx(db, id, (tx) => writeAdminAudit(tx, { id, actorUserId: actor, action: "ward_create", changes: [] }));
+    await withAdminTx(db, id, bind(), (tx) => writeAdminAudit(tx, { id, actorUserId: actor, action: "ward_create", changes: [] }));
     const again = vi.fn(async () => "x");
-    expect(await withAdminTx(db, id.toUpperCase(), again)).toEqual({ alreadyDone: true });
+    expect(await withAdminTx(db, id.toUpperCase(), bind(), again)).toEqual({ alreadyDone: true });
     expect(again).not.toHaveBeenCalled();
   });
 
@@ -96,7 +99,7 @@ describe("withAdminTx", () => {
     const actor = await addUser("admin1", "admin");
     const id = newId();
     await expect(
-      withAdminTx(db, id, async (tx) => {
+      withAdminTx(db, id, bind(), async (tx) => {
         await writeAdminAudit(tx, { id, actorUserId: actor, action: "ward_create", changes: [] });
         await tx.query("INSERT INTO wards(name) VALUES ('ShouldRollBack')");
         throw new RpcError("boom");
@@ -105,12 +108,32 @@ describe("withAdminTx", () => {
     expect((await pg.query("SELECT 1 FROM admin_audit")).rows).toHaveLength(0);
     expect((await pg.query("SELECT 1 FROM wards")).rows).toHaveLength(0);
     // requestId เดิมลองใหม่ได้ เพราะคำขอแรกไม่สำเร็จ
-    expect(await withAdminTx(db, id, async () => "retry")).toBe("retry");
+    expect(await withAdminTx(db, id, bind(), async () => "retry")).toBe("retry");
+  });
+
+  it("requestId ที่มีใน admin_audit แล้วแต่เป็นของผู้กระทำอื่น → Invalid requestId และไม่รัน fn (ไม่ตอบ alreadyDone)", async () => {
+    const owner = await addUser("admin1", "admin");
+    const other = await addUser("admin2", "admin");
+    const id = newId();
+    await withAdminTx(db, id, bind(owner), (tx) => writeAdminAudit(tx, { id, actorUserId: owner, action: "ward_create", changes: [] }));
+    const fn = vi.fn(async () => "x");
+    await expect(withAdminTx(db, id, bind(other), fn)).rejects.toThrow(new RpcError("Invalid requestId"));
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("requestId ของ action อื่น (แม้ผู้กระทำคนเดิม) → Invalid requestId; ระบุหลาย action ได้และผ่านเมื่อตรงตัวใดตัวหนึ่ง", async () => {
+    const a = await addUser("admin1", "admin");
+    const id = newId();
+    await withAdminTx(db, id, bind(a), (tx) => writeAdminAudit(tx, { id, actorUserId: a, action: "ward_create", changes: [] }));
+    const fn = vi.fn(async () => "x");
+    await expect(withAdminTx(db, id, bind(a, "ward_rename"), fn)).rejects.toThrow(new RpcError("Invalid requestId"));
+    expect(fn).not.toHaveBeenCalled();
+    expect(await withAdminTx(db, id, bind(a, "ward_rename", "ward_create"), fn)).toEqual({ alreadyDone: true });
   });
 
   it("ถือ advisory lock ของแอดมินระหว่างรัน fn", async () => {
     const [classId, objId] = ADMIN_LOCK_KEY;
-    const held = await withAdminTx(db, newId(), async (tx) => {
+    const held = await withAdminTx(db, newId(), bind(), async (tx) => {
       const r = await tx.query(
         "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND classid = $1 AND objid = $2 AND granted AND pid = pg_backend_pid()",
         [classId, objId],
@@ -152,6 +175,19 @@ describe("assertNotLastAdmin", () => {
     const a = await addUser("admin1", "admin");
     await addUser("admin2", "admin", false);
     await expect(check(a, { active: false })).rejects.toThrow(LAST);
+  });
+
+  it("แอดมินอีกคนที่ยังเป็น must_reset (เข้าระบบไม่ได้) ไม่นับ → คนที่เหลือคือคนสุดท้าย", async () => {
+    const a = await addUser("admin1", "admin");
+    await addUser("admin2", "admin", true, "must_reset");
+    await expect(check(a, { role: "ward" })).rejects.toThrow(LAST);
+    await expect(check(a, { active: false })).rejects.toThrow(LAST);
+  });
+
+  it("แอดมินที่เป็น must_reset เองถูกลด/ปิดได้ (ไม่ใช่แอดมินที่เข้าระบบได้ จึงไม่มีอะไรหาย)", async () => {
+    const a = await addUser("admin1", "admin", true, "must_reset");
+    await expect(check(a, { role: "ward" })).resolves.toBeUndefined();
+    await expect(check(a, { active: false })).resolves.toBeUndefined();
   });
 
   it("แอดมินอีกคนถูกลบ (deleted_at) ไม่นับ", async () => {

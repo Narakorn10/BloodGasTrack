@@ -29,7 +29,7 @@ export async function changePasswordForUser(db: Db, user: SessionUser, body: Rec
   const current = body.currentPassword;
   const sessionToken = String(body.sessionToken);
 
-  const result = await withAdminTx(db, body.requestId, async (tx): Promise<Outcome> => {
+  const result = await withAdminTx(db, body.requestId, { actorUserId: user.id, actions: ["self_change_password"] }, async (tx): Promise<Outcome> => {
     if (await isLockedOut(tx, user.username)) return { ok: false, message: TOO_MANY_ATTEMPTS };
     if (typeof current !== "string" || current.trim() === "") return { ok: false, message: INVALID };
 
