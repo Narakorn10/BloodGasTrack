@@ -21,3 +21,8 @@ export function formatDateTime(iso: string): string {
 export function bangkokDay(now: Date): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
+
+/** ค่าที่เป็นวันที่ yyyy-mm-dd แสดงเป็นวันที่ไทย อย่างอื่นแสดงตามเดิม */
+export function prettyValue(v: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(v) ? formatDay(v) : v;
+}

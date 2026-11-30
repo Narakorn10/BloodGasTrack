@@ -1,4 +1,5 @@
 import { READING_LABEL } from "./draft";
+import { prettyValue } from "./format";
 import type { LogEventType } from "./types";
 
 export const EVENT_LABEL: Record<LogEventType, string> = {
@@ -37,5 +38,5 @@ export function formatChangeValue(v: unknown): string {
   if (v === true) return "ใช่";
   if (v === false) return "ไม่";
   if (v === null || v === undefined || v === "") return "—";
-  return String(v);
+  return prettyValue(String(v));
 }

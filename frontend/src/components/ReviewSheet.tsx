@@ -3,6 +3,7 @@
 import { AlertTriangle, ArrowRight } from "lucide-react";
 import { useMemo, useState } from "react";
 import { diffDraft, READING_KEYS, READING_LABEL, type ChangeKey, type DraftChange, type ReadingKey, type RecordDraft } from "@/lib/draft";
+import { prettyValue } from "@/lib/format";
 import type { BloodGasRecord } from "@/lib/types";
 import { Sheet } from "./ui/Sheet";
 
@@ -54,9 +55,9 @@ export function ReviewSheet({ draft, last, warnings, busy, error, onBack, onConf
             <li key={c.key} aria-label={c.label} className={c.needsReview ? "rounded-control border-2 border-warn bg-warn-soft p-3" : "rounded-control border border-border p-3"}>
               <p className="text-sm font-semibold text-muted-foreground">{c.label}</p>
               <p className="flex flex-wrap items-center gap-2 text-lg">
-                <span className="text-muted-foreground line-through decoration-1">{c.before}</span>
+                <span className="text-muted-foreground line-through decoration-1">{prettyValue(c.before)}</span>
                 <ArrowRight aria-hidden size={18} className="shrink-0 text-muted-foreground" />
-                <span className="font-semibold tabular-nums">{c.after}</span>
+                <span className="font-semibold tabular-nums">{prettyValue(c.after)}</span>
               </p>
               {c.needsReview && (
                 <label className="mt-2 flex min-h-11 items-center gap-3 font-semibold text-warn">

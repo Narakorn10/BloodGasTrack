@@ -123,8 +123,12 @@ export function mockPost(action: string, payload: Payload): ApiResponse {
         sessionToken: "mock-technician-session",
       };
     }
-    if (action === 'login') return MOCK_DATA.login;
+    if (action === 'login') return { ...MOCK_DATA.login, sessionToken: "mock-session" };
     if (action === 'getWards') return MOCK_DATA.getWards;
+    if (action === 'getWardDataBatch') {
+      const ward = String(payload.ward || "");
+      return { success: true, record: MOCK_DATA.records[ward] || null, logs: MOCK_DATA.logs.filter((l) => l.ward === ward).slice(0, 20), wards: MOCK_DATA.getWards.wards };
+    }
     if (action === 'getLastRecord') {
       const ward = String(payload.ward || "");
       return { success: true, record: MOCK_DATA.records[ward] || null };
