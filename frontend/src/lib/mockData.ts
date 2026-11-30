@@ -6,7 +6,7 @@ const hoursAgo = (hours: number) => new Date(now.getTime() - hours * 60 * 60 * 1
 const medRecord: BloodGasRecord = {
   timestamp: hoursAgo(2),
   ward: "อายุกรรมชาย 2",
-  worker: "นรากร (Mock)",
+  worker: "ผู้ใช้ทดสอบ (Mock)",
   reagent: 100,
   reagentExpiry: "2026-12-31",
   reagentLot: "LOT-R-MED-02",
@@ -48,7 +48,7 @@ const mockLogs: AuditLogEntry[] = [
   {
     ...medRecord,
     id: "mock-audit-001",
-    actor: { username: "mock-admin", name: "นรากร (Mock)" },
+    actor: { username: "mock-admin", name: "ผู้ใช้ทดสอบ (Mock)" },
     eventTypes: ["pack_change", "status_update", "maintenance", "comment"],
     changes: [
       { field: "reagent", before: 20, after: 100 },
