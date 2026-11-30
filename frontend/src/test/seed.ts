@@ -59,3 +59,8 @@ export async function seedLog(db: Db, wardId: number, f: Record<string, unknown>
   );
   return id;
 }
+
+// ผูกช่าง (technician) กับหลายหอ — ตาราง user_wards (migration 0002)
+export async function seedUserWards(db: Db, userId: number, wardIds: number[]): Promise<void> {
+  for (const wardId of wardIds) await db.query("INSERT INTO user_wards (user_id, ward_id) VALUES ($1, $2)", [userId, wardId]);
+}

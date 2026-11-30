@@ -1,6 +1,5 @@
 import type { Queryable } from "../db";
 import type { SessionUser } from "../auth";
-import { isAdmin } from "../access";
 
 export type WardRow = { id: number; name: string };
 
@@ -10,12 +9,7 @@ export async function findWard(q: Queryable, name: string): Promise<WardRow | nu
   return rows[0] ? { id: Number(rows[0].id), name: String(rows[0].name) } : null;
 }
 
-// Code.js:453 — admin เห็นทุกหอในชีต Wards, คนอื่นเห็นหอตัวเอง
-export async function getWardsForUser(q: Queryable, user: SessionUser) {
-  if (!isAdmin(user)) {
-    const assigned = String(user.ward ?? "").trim();
-    return { success: true, wards: assigned ? [assigned] : [] };
-  }
-  const { rows } = await q.query("SELECT btrim(name) AS name FROM wards WHERE in_wards_sheet AND deleted_at IS NULL ORDER BY id");
-  return { success: true, wards: rows.map((r) => String(r.name)).filter(Boolean) };
+// Code.js:453 — หอที่ผู้ใช้เข้าถึงได้ (admin ทุกหอ, ward หอเดียว, technician ตามที่ผูกไว้) มาจาก session แล้ว ไม่ต้องถามฐานซ้ำ
+export function getWardsForUser(user: SessionUser) {
+  return { success: true, wards: [...user.wards] };
 }

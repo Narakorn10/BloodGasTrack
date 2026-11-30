@@ -15,7 +15,7 @@ const AUTH_ACTIONS = new Set(["saveRecord", "saveServiceReport", "getLogs", "get
 
 // handler ของแต่ละ action — เติมทีละงาน
 const handlers: Record<string, Handler> = {
-  getWards: (db, user) => getWardsForUser(db, user),
+  getWards: (_db, user) => Promise.resolve(getWardsForUser(user)),
   getLastRecord: (db, user, body) => getLastRecordForUser(db, user, body.ward),
   getWardDataBatch: (db, user, body) => getWardDataBatchForUser(db, user, body.ward),
   getLogs: (db, user, body) => getLogsForUser(db, user, body),

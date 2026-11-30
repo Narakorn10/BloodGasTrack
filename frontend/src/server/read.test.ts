@@ -7,7 +7,7 @@ import { getWardsForUser } from "./actions/wards";
 import { getLastRecordForUser, getWardDataBatchForUser } from "./actions/records";
 import { getLogsForUser } from "./actions/logs";
 import { newServerDb } from "@/test/pglite-db";
-import { seedLog, seedStatus, seedUser, seedWard } from "@/test/seed";
+import { seedLog, seedStatus, seedUser, seedUserWards, seedWard } from "@/test/seed";
 
 let pg: PGlite;
 let db: Db;
@@ -21,17 +21,24 @@ beforeEach(async () => {
 });
 afterEach(() => pg.close());
 
-const u = (over: Partial<SessionUser>): SessionUser => ({ id: 1, username: "nurse1", fullName: "พยาบาลสมมติ", role: "ward", ward: " ICU ", company: "", ...over });
-const admin = u({ role: "admin", ward: "" });
-const tech = u({ role: "technician", username: "tech1", fullName: "ช่างสมมติ", company: "บริษัทสมมติ" });
+const u = (over: Partial<SessionUser>): SessionUser => {
+  const base = { id: 1, username: "nurse1", fullName: "พยาบาลสมมติ", role: "ward" as const, ward: " ICU ", company: "", ...over };
+  return { ...base, wards: over.wards ?? (base.ward.trim() ? [base.ward.trim()] : []) };
+};
+const admin = u({ role: "admin", ward: "", wards: ["ICU", "WardB"] }); // wards ของ admin มาจาก session (ทดสอบที่ auth.test.ts)
+const tech = u({ role: "technician", username: "tech1", fullName: "ช่างสมมติ", company: "บริษัทสมมติ", ward: "", wards: ["ICU"] });
 
 describe("getWards", () => {
-  it("admin เห็นทุกหอในชีต Wards (ไม่รวมหอที่ in_wards_sheet=false) ตามลำดับสร้าง", async () => {
-    expect(await getWardsForUser(db, admin)).toEqual({ success: true, wards: [" ICU ", "WardB"].map((w) => w.trim()) });
+  it("admin เห็นทุกหอที่ session ระบุ (ตามลำดับ)", async () => {
+    expect(await getWardsForUser(admin)).toEqual({ success: true, wards: ["ICU", "WardB"] });
+  });
+  it("ช่างเห็นเฉพาะหอที่ผูกไว้ (หลายหอได้)", async () => {
+    expect(await getWardsForUser(u({ role: "technician", ward: "", wards: ["ICU", "WardB"] }))).toEqual({ success: true, wards: ["ICU", "WardB"] });
+    expect(await getWardsForUser(u({ role: "technician", ward: "", wards: [] }))).toEqual({ success: true, wards: [] });
   });
   it("ไม่ใช่ admin เห็นหอตัวเองหอเดียว / ไม่มีหอ = ว่าง", async () => {
-    expect(await getWardsForUser(db, u({}))).toEqual({ success: true, wards: ["ICU"] });
-    expect(await getWardsForUser(db, u({ ward: "" }))).toEqual({ success: true, wards: [] });
+    expect(await getWardsForUser(u({}))).toEqual({ success: true, wards: ["ICU"] });
+    expect(await getWardsForUser(u({ ward: "" }))).toEqual({ success: true, wards: [] });
   });
 });
 
@@ -159,6 +166,19 @@ describe("getLogs", () => {
     await expect(getLogsForUser(db, tech, { ward: "WardB" })).rejects.toThrow("Forbidden ward");
     await expect(getLogsForUser(db, tech, {})).rejects.toThrow("Ward is required");
   });
+  it("ช่างที่ผูก 2 หอ: เห็นเฉพาะรายการของตัวเองในทุกหอที่ผูก และหอที่ไม่ได้ผูก = Forbidden ward", async () => {
+    const wardC = await seedWard(db, "WardC");
+    const t2 = u({ role: "technician", username: "tech1", ward: "", wards: ["ICU", "WardB"] });
+    await seedLog(db, icu, { id: "i-mine", actor_username: "tech1" });
+    await seedLog(db, icu, { id: "i-other", actor_username: "tech9" });
+    await seedLog(db, wardB, { id: "b-mine", actor_username: "tech1" });
+    await seedLog(db, wardB, { id: "b-other", actor_username: "nurse1" });
+    await seedLog(db, wardC, { id: "c-mine", actor_username: "tech1" });
+    const ids = async (ward: string) => ((await getLogsForUser(db, t2, { ward })) as { logs: { id: string }[] }).logs.map((l) => l.id);
+    expect(await ids("ICU")).toEqual(["i-mine"]);
+    expect(await ids("WardB")).toEqual(["b-mine"]);
+    await expect(getLogsForUser(db, t2, { ward: "WardC" })).rejects.toThrow("Forbidden ward");
+  });
   it("ผู้ใช้ward ขอหอคนอื่นไม่ได้; หอที่ไม่มีอยู่ (admin) -> ว่าง", async () => {
     await expect(getLogsForUser(db, u({}), { ward: "WardB" })).rejects.toThrow("Forbidden ward");
     expect(await getLogsForUser(db, admin, { ward: "Nope" })).toEqual({ success: true, logs: [], nextCursor: null, hasMore: false });
@@ -180,6 +200,26 @@ describe("getWardDataBatch", () => {
 });
 
 describe("ผ่าน /api/rpc (dispatch) ด้วย session จริง", () => {
+  const loginAs = async (username: string, password: string) => ((await dispatch(db, { action: "login", username, password })) as { sessionToken: string }).sessionToken;
+  it("admin: getWards = ทุกหอในชีต Wards ไม่รวมหอที่ in_wards_sheet=false และหอที่ลบแล้ว (ตามลำดับสร้าง)", async () => {
+    await seedUser(db, { username: "admin1", password: "pw-สมมติ", role: "admin" });
+    const gone = await seedWard(db, "Gone");
+    await db.query("UPDATE wards SET deleted_at = now() WHERE id = $1", [gone]);
+    expect(await dispatch(db, { action: "getWards", sessionToken: await loginAs("admin1", "pw-สมมติ") })).toEqual({ success: true, wards: ["ICU", "WardB"] });
+  });
+  it("ช่างที่ผูก 2 หอ (ผ่าน user_wards) เห็น 2 หอ; ช่างที่มีแต่ users.ward_id ไม่เห็นหอใดเลย", async () => {
+    const t = await seedUser(db, { username: "tech2", password: "pw-สมมติ", role: "technician" });
+    await seedUserWards(db, t, [wardB, icu]);
+    await seedUser(db, { username: "tech3", password: "pw-สมมติ", role: "technician", ward: icu });
+    expect(await dispatch(db, { action: "getWards", sessionToken: await loginAs("tech2", "pw-สมมติ") })).toEqual({ success: true, wards: ["ICU", "WardB"] });
+    expect(await dispatch(db, { action: "getWards", sessionToken: await loginAs("tech3", "pw-สมมติ") })).toEqual({ success: true, wards: [] });
+  });
+  it("หอที่ผูกกับช่างแต่ถูกลบแล้ว ไม่นับ", async () => {
+    const t = await seedUser(db, { username: "tech2", password: "pw-สมมติ", role: "technician" });
+    await seedUserWards(db, t, [icu, wardB]);
+    await db.query("UPDATE wards SET deleted_at = now() WHERE id = $1", [wardB]);
+    expect(await dispatch(db, { action: "getWards", sessionToken: await loginAs("tech2", "pw-สมมติ") })).toEqual({ success: true, wards: ["ICU"] });
+  });
   it("ล็อกอิน -> getWards / getLastRecord / getLogs / getWardDataBatch ใช้ sessionToken ได้ รูปแบบ body เดียวกับ Apps Script", async () => {
     await seedUser(db, { username: "nurse1", password: "pw-สมมติ", ward: icu });
     await seedStatus(db, icu, { reagent_pct: 61 });
