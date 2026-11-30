@@ -10,13 +10,19 @@ interface SheetProps {
   /** ข้อความผิดของการบันทึกครั้งล่าสุด (ว่าง = ไม่มี) ปุ่มยืนยันจะเปลี่ยนเป็น "ลองอีกครั้ง" */
   error: string;
   confirmDisabled?: boolean;
+  /** ข้อความปุ่ม (ค่าเริ่มต้นใช้กับการบันทึกบันทึกน้ำยา) */
+  confirmLabel?: string;
+  busyLabel?: string;
+  backLabel?: string;
+  /** ปุ่มยืนยันของการกระทำย้อนยาก (ปิดผู้ใช้ รีเซ็ตรหัส ปิดหอ) ใช้สีแดง */
+  danger?: boolean;
   onBack: () => void;
   onConfirm: () => void;
   children: ReactNode;
 }
 
 /** แผ่นยืนยันเลื่อนขึ้นจากล่างจอ (dialog): Esc หรือ "กลับไปแก้" = ยังไม่บันทึก; ล็อกทุกปุ่มระหว่างบันทึก */
-export function Sheet({ title, subtitle, busy, error, confirmDisabled = false, onBack, onConfirm, children }: SheetProps) {
+export function Sheet({ title, subtitle, busy, error, confirmDisabled = false, confirmLabel = "ยืนยันบันทึก", busyLabel = "กำลังบันทึก…", backLabel = "กลับไปแก้", danger = false, onBack, onConfirm, children }: SheetProps) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     headingRef.current?.focus();
@@ -49,10 +55,10 @@ export function Sheet({ title, subtitle, busy, error, confirmDisabled = false, o
         </div>
         <div className="flex gap-3 border-t border-border p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           <Button variant="secondary" onClick={onBack} disabled={busy} className="flex-1">
-            กลับไปแก้
+            {backLabel}
           </Button>
-          <Button onClick={onConfirm} loading={busy} loadingText="กำลังบันทึก…" disabled={confirmDisabled} className="flex-[2]">
-            {error ? "ลองอีกครั้ง" : "ยืนยันบันทึก"}
+          <Button variant={danger ? "danger" : "primary"} onClick={onConfirm} loading={busy} loadingText={busyLabel} disabled={confirmDisabled} className="flex-[2]">
+            {error ? "ลองอีกครั้ง" : confirmLabel}
           </Button>
         </div>
       </div>
