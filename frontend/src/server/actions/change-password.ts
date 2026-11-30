@@ -4,7 +4,7 @@ import { sha256Hex, type SessionUser } from "../auth";
 import { RpcError } from "../errors";
 import { isLockedOut, matchesStoredPassword, recordAttempt, TOO_MANY_ATTEMPTS } from "../credentials";
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "../admin/policy";
-import { withAdminTx } from "../admin/guard";
+import { normalizeRequestId, withAdminTx } from "../admin/guard";
 import { writeAdminAudit } from "../admin/audit";
 import { BCRYPT_COST } from "./login";
 
@@ -64,7 +64,7 @@ export async function changePasswordForUser(db: Db, user: SessionUser, body: Rec
     await tx.query("UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND token_sha256 <> $2 AND revoked_at IS NULL", [user.id, sha256Hex(sessionToken)]);
     const before = row.password_must_change ? "temporary" : row.password_state === "legacy_sha256" ? "legacy" : "bcrypt";
     await writeAdminAudit(tx, {
-      id: String(body.requestId).toLowerCase(),
+      id: normalizeRequestId(body.requestId),
       actorUserId: user.id,
       action: "self_change_password",
       targetUserId: user.id,

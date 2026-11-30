@@ -12,12 +12,17 @@ export type AlreadyDone = { readonly alreadyDone: true };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// requestId ที่ถูกรูป (UUID) เป็นตัวพิมพ์เล็ก ใช้เป็น admin_audit.id · ไม่ถูกรูป → Invalid requestId
+export function normalizeRequestId(requestId: unknown): string {
+  if (typeof requestId !== "string" || !UUID.test(requestId)) throw new RpcError("Invalid requestId");
+  return requestId.toLowerCase();
+}
+
 // BEGIN → lock กลางของแอดมิน → ถ้า requestId เคยสำเร็จแล้ว (มี admin_audit.id) คืน alreadyDone → ไม่งั้นรัน fn
 // fn ต้องเขียน admin_audit ด้วย id = requestId (writeAdminAudit) ในทรานแซกชันเดียวกัน เพื่อให้คำขอซ้ำถูกตรวจพบ
 // ตรวจก่อนเขียนภายใต้ lock (ไม่ใช้วิธีจับ unique violation) · fn โยน error = ย้อนทั้งหมด
 export async function withAdminTx<T>(db: Db, requestId: unknown, fn: (tx: Queryable) => Promise<T>): Promise<T | AlreadyDone> {
-  if (typeof requestId !== "string" || !UUID.test(requestId)) throw new RpcError("Invalid requestId");
-  const id = requestId.toLowerCase();
+  const id = normalizeRequestId(requestId);
   return db.transaction(async (tx) => {
     await tx.query("SELECT pg_advisory_xact_lock($1, $2)", [...ADMIN_LOCK_KEY]);
     const seen = await tx.query("SELECT 1 FROM admin_audit WHERE id = $1", [id]);

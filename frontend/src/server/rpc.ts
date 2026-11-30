@@ -8,12 +8,14 @@ import { getLogsForUser } from "./actions/logs";
 import { saveServiceReportForUser } from "./actions/service";
 import { logoutSession } from "./actions/logout";
 import { changePasswordForUser } from "./actions/change-password";
+import { adminCreateUser, adminListUsers, adminResetPassword, adminSetUserActive, adminUpdateUser } from "./admin/users";
 
 type Result = Record<string, unknown>;
 type Handler = (db: Db, user: SessionUser, body: Record<string, unknown>) => Promise<Result>;
 
 // action ที่ต้องล็อกอิน (authActions ใน Code.js:362 + logout ที่ระบบใหม่เพิ่ม)
-const AUTH_ACTIONS = new Set(["saveRecord", "saveServiceReport", "getLogs", "getLastRecord", "getWardDataBatch", "getWards", "logout", "changePassword"]);
+const AUTH_ACTIONS = new Set(["saveRecord", "saveServiceReport", "getLogs", "getLastRecord", "getWardDataBatch", "getWards", "logout", "changePassword",
+  "adminListUsers", "adminCreateUser", "adminUpdateUser", "adminSetUserActive", "adminResetPassword"]);
 
 // session ที่ต้องเปลี่ยนรหัสก่อน (รหัสชั่วคราว) เรียกได้แค่ action เหล่านี้
 const ALLOWED_WHEN_MUST_CHANGE = new Set(["changePassword", "logout"]);
@@ -28,6 +30,12 @@ const handlers: Record<string, Handler> = {
   saveServiceReport: (db, user, body) => saveServiceReportForUser(db, user, body.data),
   logout: (db, _user, body) => logoutSession(db, body.sessionToken),
   changePassword: (db, user, body) => changePasswordForUser(db, user, body),
+  // แต่ละตัวตรวจสิทธิ์แอดมินเองที่เริ่มฟังก์ชัน (requireAdmin) ก่อนอ่าน body
+  adminListUsers: (db, user) => adminListUsers(db, user),
+  adminCreateUser: (db, user, body) => adminCreateUser(db, user, body),
+  adminUpdateUser: (db, user, body) => adminUpdateUser(db, user, body),
+  adminSetUserActive: (db, user, body) => adminSetUserActive(db, user, body),
+  adminResetPassword: (db, user, body) => adminResetPassword(db, user, body),
 };
 
 const fail = (message: string): Result => ({ success: false, message });
