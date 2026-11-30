@@ -1,24 +1,18 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import bcrypt from "bcryptjs";
 import type { Db } from "../db";
-import { createSession, sha256Hex } from "../auth";
+import { createSession } from "../auth";
+import { isLockedOut, matchesStoredPassword, recordAttempt, TOO_MANY_ATTEMPTS } from "../credentials";
 
 export const BCRYPT_COST = 12;
-export const MAX_FAILED_ATTEMPTS = 5;
-export const ATTEMPT_WINDOW_MINUTES = 15;
+export { ATTEMPT_WINDOW_MINUTES, MAX_FAILED_ATTEMPTS } from "../credentials";
 
 type LoginResult =
-  | { success: true; user: { username: string; fullName: string; role: string; ward: string; company: string }; sessionToken: string }
+  | { success: true; user: { username: string; fullName: string; role: string; ward: string; company: string; mustChangePassword: boolean }; sessionToken: string }
   | { success: false; message: string };
 
 const fail = (message: string): LoginResult => ({ success: false, message });
 const INVALID = "Invalid credentials";
-
-const equalHex = (a: string, b: string) => {
-  const x = Buffer.from(a, "utf8");
-  const y = Buffer.from(b, "utf8");
-  return x.length === y.length && timingSafeEqual(x, y);
-};
 
 // ใช้เทียบหลอกเมื่อไม่มีผู้ใช้ เพื่อให้เวลาตอบใกล้เคียงกับกรณีมีผู้ใช้
 let decoyHash: Promise<string> | undefined;
@@ -31,24 +25,16 @@ export async function login(db: Db, username: unknown, password: unknown, opts: 
   // รหัสต้องเป็น string และไม่ว่างหลังตัดช่องว่าง (ไม่ตัดรหัสจริงก่อนเทียบ); ชื่อยาวผิดปกติไม่เก็บลงตารางนับครั้ง
   if (name === "" || name.length > 200 || typeof password !== "string" || password.trim() === "") return fail(INVALID);
 
-  const KEY = "lower(btrim($1))";
-  const recent = await db.query(
-    `SELECT count(*)::int AS n FROM login_attempts
-      WHERE username_key = ${KEY} AND success = false
-        AND attempted_at > now() - ($2::int * interval '1 minute')
-        AND attempted_at > COALESCE((SELECT max(attempted_at) FROM login_attempts WHERE username_key = ${KEY} AND success), '-infinity')`,
-    [name, ATTEMPT_WINDOW_MINUTES],
-  );
-  if (Number(recent.rows[0].n) >= MAX_FAILED_ATTEMPTS) return fail("Too many login attempts, please try again later");
+  if (await isLockedOut(db, name)) return fail(TOO_MANY_ATTEMPTS);
 
-  const record = (success: boolean) =>
-    db.query(`INSERT INTO login_attempts (username_key, success) VALUES (${KEY}, $2)`, [name, success]);
+  const record = (success: boolean) => recordAttempt(db, name, success);
 
   const found = await db.query(
     `SELECT u.id, u.username, u.full_name, u.role, u.company, u.active, u.password_state, u.password_hash, u.legacy_sha256,
+            u.password_must_change, (u.password_temp_expires_at IS NOT NULL AND u.password_temp_expires_at <= now()) AS temp_expired,
             COALESCE(w.name, '') AS ward
        FROM users u LEFT JOIN wards w ON w.id = u.ward_id
-      WHERE u.username_key = ${KEY} AND u.deleted_at IS NULL`,
+      WHERE u.username_key = lower(btrim($1)) AND u.deleted_at IS NULL`,
     [name],
   );
   const u = found.rows[0];
@@ -60,13 +46,15 @@ export async function login(db: Db, username: unknown, password: unknown, opts: 
   if (!u.active) return fail("User account is inactive");
   if (u.password_state === "must_reset") return fail("Password reset required");
 
-  let matched = false;
-  if (u.password_state === "bcrypt") matched = await bcrypt.compare(password, String(u.password_hash));
-  else if (u.password_state === "legacy_sha256") matched = equalHex(String(u.legacy_sha256), sha256Hex(password));
-
-  if (!matched) {
+  if (!(await matchesStoredPassword(u, password))) {
     await record(false);
     return fail(INVALID);
+  }
+
+  // รหัสชั่วคราวหมดอายุ: บอกเฉพาะเมื่อรหัสถูก (ไม่ให้คนเดารหัสรู้สถานะ) และนับเป็นการล็อกอินผิด; ต้องให้แอดมินรีเซ็ตใหม่
+  if (u.password_must_change && u.temp_expired) {
+    await record(false);
+    return fail("Temporary password expired");
   }
 
   if (u.password_state === "legacy_sha256") {
@@ -87,7 +75,7 @@ export async function login(db: Db, username: unknown, password: unknown, opts: 
   const sessionToken = await createSession(db, Number(u.id));
   return {
     success: true,
-    user: { username: String(u.username), fullName: String(u.full_name), role: String(u.role), ward: String(u.ward), company: String(u.company) },
+    user: { username: String(u.username), fullName: String(u.full_name), role: String(u.role), ward: String(u.ward), company: String(u.company), mustChangePassword: u.password_must_change === true },
     sessionToken,
   };
 }

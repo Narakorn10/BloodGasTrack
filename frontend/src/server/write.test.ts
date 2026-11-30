@@ -26,9 +26,9 @@ beforeEach(async () => {
   nurseId = await seedUser(db, { username: "nurse1", ward: icu, fullName: "พยาบาลสมมติ" });
   techId = await seedUser(db, { username: "tech1", role: "technician", fullName: "ช่างสมมติ", company: "บริษัทสมมติ" });
   await seedUserWards(db, techId, [icu]);
-  nurse = { id: nurseId, username: "nurse1", fullName: "พยาบาลสมมติ", role: "ward", ward: "ICU", wards: ["ICU"], company: "" };
-  tech = { id: techId, username: "tech1", fullName: "ช่างสมมติ", role: "technician", ward: "", wards: ["ICU"], company: "บริษัทสมมติ" };
-  admin = { id: 999, username: "admin1", fullName: "ผู้ดูแลสมมติ", role: "admin", ward: "", wards: ["ICU", "WardB"], company: "" };
+  nurse = { id: nurseId, username: "nurse1", fullName: "พยาบาลสมมติ", role: "ward", ward: "ICU", wards: ["ICU"], company: "", mustChangePassword: false };
+  tech = { id: techId, username: "tech1", fullName: "ช่างสมมติ", role: "technician", ward: "", wards: ["ICU"], company: "บริษัทสมมติ", mustChangePassword: false };
+  admin = { id: 999, username: "admin1", fullName: "ผู้ดูแลสมมติ", role: "admin", ward: "", wards: ["ICU", "WardB"], company: "", mustChangePassword: false };
 });
 afterEach(() => pg.close());
 

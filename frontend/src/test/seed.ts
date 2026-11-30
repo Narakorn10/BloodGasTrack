@@ -19,6 +19,8 @@ export type SeedUser = {
   fullName?: string;
   company?: string;
   active?: boolean;
+  // รหัสชั่วคราว (0003): ใส่นาทีที่เหลือก่อนหมดอายุ (ติดลบ = หมดอายุแล้ว) — ใช้กับ state bcrypt เท่านั้น
+  tempMinutes?: number;
 };
 
 export async function seedUser(db: Db, u: SeedUser): Promise<number> {
@@ -27,9 +29,10 @@ export async function seedUser(db: Db, u: SeedUser): Promise<number> {
   const hash = state === "bcrypt" ? bcrypt.hashSync(password, 4) : null;
   const legacy = state === "legacy_sha256" ? sha256(password) : null;
   const r = await db.query(
-    `INSERT INTO users (username, password_hash, legacy_sha256, password_state, full_name, role, role_raw, ward_id, company, active)
-     VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9) RETURNING id`,
-    [u.username, hash, legacy, state, u.fullName ?? `ชื่อ ${u.username}`, u.role ?? "ward", u.ward ?? null, u.company ?? "", u.active ?? true],
+    `INSERT INTO users (username, password_hash, legacy_sha256, password_state, full_name, role, role_raw, ward_id, company, active,
+                        password_must_change, password_temp_expires_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9, $10::boolean, CASE WHEN $10::boolean THEN now() + ($11::int * interval '1 minute') END) RETURNING id`,
+    [u.username, hash, legacy, state, u.fullName ?? `ชื่อ ${u.username}`, u.role ?? "ward", u.ward ?? null, u.company ?? "", u.active ?? true, u.tempMinutes !== undefined, u.tempMinutes ?? 0],
   );
   return Number(r.rows[0].id);
 }

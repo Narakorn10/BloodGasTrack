@@ -4,7 +4,7 @@ import bcrypt from "bcryptjs";
 import type { Db } from "./db";
 import { login } from "./actions/login";
 import { dispatch } from "./rpc";
-import { getSessionUser, SESSION_TTL_SECONDS } from "./auth";
+import { createSession, getSessionUser, SESSION_TTL_SECONDS } from "./auth";
 import { newServerDb } from "@/test/pglite-db";
 import { seedUser, seedUserWards, seedWard, sha256 } from "@/test/seed";
 
@@ -75,7 +75,8 @@ describe("login: ข้อความและกฎตาม Code.js:405-416",
     expect(await login(db, "nurse1", " pw1", opts)).toMatchObject({ success: false });
   });
   it("ไม่มีรหัสหรือแฮชปรากฏในผลลัพธ์", async () => {
-    const res = JSON.stringify(await login(db, "nurse1", "pw1", opts));
+    // mustChangePassword เป็นธงจริง/เท็จ ไม่ใช่รหัส (ชื่อคีย์มีคำว่า password จึงตัดออกก่อนตรวจ)
+    const res = JSON.stringify(await login(db, "nurse1", "pw1", opts)).replace('"mustChangePassword":false', "");
     expect(res).not.toMatch(/password|\$2[aby]\$|[0-9a-f]{64}/i);
   });
 });
@@ -117,7 +118,7 @@ describe("session: เก็บแค่ token_sha256 อายุ 8 ชั่�
     const uid = await seedUser(db, { username: "nurse1", password: "pw1", ward: wid, role: "ward" });
     const res = (await login(db, "nurse1", "pw1", opts)) as { sessionToken: string };
     const user = await getSessionUser(db, res.sessionToken);
-    expect(user).toEqual({ id: uid, username: "nurse1", fullName: "ชื่อ nurse1", role: "ward", ward: "WardA", wards: ["WardA"], company: "" });
+    expect(user).toEqual({ id: uid, username: "nurse1", fullName: "ชื่อ nurse1", role: "ward", ward: "WardA", wards: ["WardA"], company: "", mustChangePassword: false });
 
     const s = (await db.query("SELECT token_sha256, extract(epoch from (expires_at - created_at)) AS ttl FROM sessions")).rows;
     expect(s).toHaveLength(1);
@@ -252,5 +253,39 @@ describe("logout: เพิกถอน session ฝั่งเซิร์ฟ�
     } finally {
       await pg.exec("RESET ROLE");
     }
+  });
+});
+
+describe("login: รหัสชั่วคราว (0003)", () => {
+  it("ยังไม่หมดอายุ → ล็อกอินผ่านและ user.mustChangePassword = true (ผู้ใช้ปกติ = false)", async () => {
+    await seedUser(db, { username: "temp1", password: "ชั่วคราว-สมมติ", tempMinutes: 60 });
+    await seedUser(db, { username: "norm1", password: "ปกติ-สมมติ" });
+    expect(await login(db, "temp1", "ชั่วคราว-สมมติ", opts)).toMatchObject({ success: true, user: { username: "temp1", mustChangePassword: true } });
+    expect(await login(db, "norm1", "ปกติ-สมมติ", opts)).toMatchObject({ success: true, user: { mustChangePassword: false } });
+  });
+
+  it("หมดอายุ → Temporary password expired, ไม่ออก session และนับเป็นการล็อกอินผิด", async () => {
+    await seedUser(db, { username: "temp1", password: "ชั่วคราว-สมมติ", tempMinutes: -1 });
+    expect(await login(db, "temp1", "ชั่วคราว-สมมติ", opts)).toEqual({ success: false, message: "Temporary password expired" });
+    expect((await pg.query("SELECT 1 FROM sessions")).rows).toHaveLength(0);
+    expect((await pg.query("SELECT success FROM login_attempts WHERE username_key = 'temp1'")).rows).toEqual([{ success: false }]);
+  });
+
+  it("หมดอายุแต่รหัสผิด → Invalid credentials (ไม่บอกว่าหมดอายุให้คนเดารหัส)", async () => {
+    await seedUser(db, { username: "temp1", password: "ชั่วคราว-สมมติ", tempMinutes: -1 });
+    expect(await login(db, "temp1", "ผิด", opts)).toEqual({ success: false, message: "Invalid credentials" });
+  });
+
+  it("รหัสชั่วคราวหมดอายุซ้ำ 5 ครั้งแล้วถูกล็อกตามกฎ 5 ครั้งต่อ 15 นาที", async () => {
+    await seedUser(db, { username: "temp1", password: "ชั่วคราว-สมมติ", tempMinutes: -1 });
+    for (let i = 0; i < 5; i++) await login(db, "temp1", "ชั่วคราว-สมมติ", opts);
+    expect(await login(db, "temp1", "ชั่วคราว-สมมติ", opts)).toEqual({ success: false, message: "Too many login attempts, please try again later" });
+  });
+
+  it("getSessionUser ส่ง mustChangePassword ตามฐาน", async () => {
+    const t = await seedUser(db, { username: "temp1", tempMinutes: 60 });
+    const n = await seedUser(db, { username: "norm1" });
+    expect((await getSessionUser(db, await createSession(db, t)))?.mustChangePassword).toBe(true);
+    expect((await getSessionUser(db, await createSession(db, n)))?.mustChangePassword).toBe(false);
   });
 });

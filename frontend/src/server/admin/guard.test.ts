@@ -26,6 +26,7 @@ const sessionUser = (role: SessionUser["role"]): SessionUser => ({
   ward: "",
   wards: [],
   company: "",
+  mustChangePassword: false,
 });
 
 let counter = 0;

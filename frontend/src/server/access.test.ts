@@ -3,7 +3,7 @@ import { assertWardAccess, isAdmin, isTechnician } from "./access";
 import type { SessionUser } from "./auth";
 
 const user = (over: Partial<SessionUser>): SessionUser => {
-  const base = { id: 1, username: "u", fullName: "ผู้ใช้ทดสอบ", role: "ward" as const, ward: "WardA", company: "", ...over };
+  const base = { id: 1, username: "u", fullName: "ผู้ใช้ทดสอบ", role: "ward" as const, ward: "WardA", company: "", mustChangePassword: false, ...over };
   return { ...base, wards: over.wards ?? (base.ward ? [base.ward] : []) };
 };
 

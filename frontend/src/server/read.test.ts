@@ -22,7 +22,7 @@ beforeEach(async () => {
 afterEach(() => pg.close());
 
 const u = (over: Partial<SessionUser>): SessionUser => {
-  const base = { id: 1, username: "nurse1", fullName: "พยาบาลสมมติ", role: "ward" as const, ward: " ICU ", company: "", ...over };
+  const base = { id: 1, username: "nurse1", fullName: "พยาบาลสมมติ", role: "ward" as const, ward: " ICU ", company: "", mustChangePassword: false, ...over };
   return { ...base, wards: over.wards ?? (base.ward.trim() ? [base.ward.trim()] : []) };
 };
 const admin = u({ role: "admin", ward: "", wards: ["ICU", "WardB"] }); // wards ของ admin มาจาก session (ทดสอบที่ auth.test.ts)
