@@ -19,8 +19,18 @@ export function newEmptyDb(): PGlite {
   return new PGlite();
 }
 
-// ฐานข้อมูลที่รัน 0001_init.sql แล้ว
+// migration ทั้งหมดตามลำดับ (เพิ่มไฟล์ใหม่ที่นี่)
+export const MIGRATIONS = ["0001_init.sql", "0002_user_wards.sql"];
+
+// ฐานข้อมูลที่รัน migration ทุกไฟล์แล้ว
 export async function newDb(): Promise<PGlite> {
+  const db = newEmptyDb();
+  for (const file of MIGRATIONS) await applyMigration(db, file);
+  return db;
+}
+
+// ฐานข้อมูลที่รันถึง 0001 เท่านั้น (ใช้เทสต์ย้อนกลับ 0002)
+export async function newDbAt0001(): Promise<PGlite> {
   const db = newEmptyDb();
   await applyMigration(db, "0001_init.sql");
   return db;
