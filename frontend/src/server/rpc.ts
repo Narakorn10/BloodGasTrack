@@ -8,6 +8,7 @@ import { getLogsForUser } from "./actions/logs";
 import { saveServiceReportForUser } from "./actions/service";
 import { logoutSession } from "./actions/logout";
 import { changePasswordForUser } from "./actions/change-password";
+import { adminCreateWard, adminListWards, adminRenameWard, adminSetWardActive } from "./admin/wards";
 import { adminCreateUser, adminListUsers, adminResetPassword, adminSetUserActive, adminUpdateUser } from "./admin/users";
 
 type Result = Record<string, unknown>;
@@ -15,7 +16,8 @@ type Handler = (db: Db, user: SessionUser, body: Record<string, unknown>) => Pro
 
 // action ที่ต้องล็อกอิน (authActions ใน Code.js:362 + logout ที่ระบบใหม่เพิ่ม)
 const AUTH_ACTIONS = new Set(["saveRecord", "saveServiceReport", "getLogs", "getLastRecord", "getWardDataBatch", "getWards", "logout", "changePassword",
-  "adminListUsers", "adminCreateUser", "adminUpdateUser", "adminSetUserActive", "adminResetPassword"]);
+  "adminListUsers", "adminCreateUser", "adminUpdateUser", "adminSetUserActive", "adminResetPassword",
+  "adminListWards", "adminCreateWard", "adminRenameWard", "adminSetWardActive"]);
 
 // session ที่ต้องเปลี่ยนรหัสก่อน (รหัสชั่วคราว) เรียกได้แค่ action เหล่านี้
 const ALLOWED_WHEN_MUST_CHANGE = new Set(["changePassword", "logout"]);
@@ -36,6 +38,10 @@ const handlers: Record<string, Handler> = {
   adminUpdateUser: (db, user, body) => adminUpdateUser(db, user, body),
   adminSetUserActive: (db, user, body) => adminSetUserActive(db, user, body),
   adminResetPassword: (db, user, body) => adminResetPassword(db, user, body),
+  adminListWards: (db, user) => adminListWards(db, user),
+  adminCreateWard: (db, user, body) => adminCreateWard(db, user, body),
+  adminRenameWard: (db, user, body) => adminRenameWard(db, user, body),
+  adminSetWardActive: (db, user, body) => adminSetWardActive(db, user, body),
 };
 
 const fail = (message: string): Result => ({ success: false, message });
