@@ -39,7 +39,7 @@ const update = (a: Actor, userId: number, body: Record<string, unknown> = {}) =>
 const setActive = (a: Actor, userId: number, active: boolean, requestId = rid()) => adminSetUserActive(db, a.user, { userId, active, requestId });
 const reset = (a: Actor, userId: number, requestId = rid(), o = opts) => adminResetPassword(db, a.user, { userId, requestId }, o);
 const row = async (id: number) =>
-  (await pg.query("SELECT username, role, role_raw, active, ward_id, full_name, company, password_state, password_must_change AS must, password_temp_expires_at AS exp, password_hash FROM users WHERE id = $1", [id])).rows[0] as Record<string, unknown>;
+  (await pg.query("SELECT username, role, role_raw, active, ward_id, full_name, company, password_state, password_prehash AS prehash, password_must_change AS must, password_temp_expires_at AS exp, password_hash FROM users WHERE id = $1", [id])).rows[0] as Record<string, unknown>;
 const audits = async () => (await pg.query("SELECT id, action, actor_user_id, target_user_id, changes FROM admin_audit ORDER BY occurred_at, id")).rows as Record<string, unknown>[];
 const userWards = async (id: number) => (await pg.query<{ ward_id: number }>("SELECT ward_id FROM user_wards WHERE user_id = $1 ORDER BY ward_id", [id])).rows.map((r) => Number(r.ward_id));
 const sessionsOf = async (id: number) => (await pg.query("SELECT 1 FROM sessions WHERE user_id = $1 AND revoked_at IS NULL", [id])).rows.length;
@@ -193,7 +193,7 @@ describe("adminCreateUser: สำเร็จ", () => {
     expect(r).toEqual({ success: true, userId: expect.any(Number), temporaryPassword: pw });
     expect(pw).toHaveLength(TEMP_PASSWORD_LENGTH);
     for (const ch of pw) expect(TEMP_PASSWORD_ALPHABET).toContain(ch);
-    expect(await row(r.userId)).toMatchObject({ username: "nurse.1", role: "ward", role_raw: "ward", active: true, ward_id: icu, full_name: "พยาบาล ใหม่", company: "ร.พ.สมมติ", password_state: "bcrypt", must: true });
+    expect(await row(r.userId)).toMatchObject({ username: "nurse.1", role: "ward", role_raw: "ward", active: true, ward_id: icu, full_name: "พยาบาล ใหม่", company: "ร.พ.สมมติ", password_state: "bcrypt", prehash: true, must: true });
     expect(await userWards(r.userId)).toEqual([]);
     const ttlHours = Number((await pg.query<{ h: number }>("SELECT extract(epoch from (password_temp_expires_at - now()))/3600 AS h FROM users WHERE id = $1", [r.userId])).rows[0].h);
     expect(Math.round(ttlHours)).toBe(TEMP_PASSWORD_TTL_HOURS);
@@ -461,7 +461,8 @@ describe("adminResetPassword", () => {
     const old = await seedUser(db, { username: "old1", role: "ward", ward: icu, state: "legacy_sha256", password: "เดิม-ลับ" });
     const r1 = await reset(a, imp);
     const r2 = await reset(a, old);
-    expect(await row(imp)).toMatchObject({ password_state: "bcrypt", must: true });
+    expect(await row(imp)).toMatchObject({ password_state: "bcrypt", prehash: true, must: true });
+    expect(await row(old)).toMatchObject({ password_state: "bcrypt", prehash: true, must: true });
     expect((await pg.query<{ legacy_sha256: string | null }>("SELECT legacy_sha256 FROM users WHERE id = $1", [old])).rows[0].legacy_sha256).toBeNull();
     expect(await login(db, "imp1", temp(r1), opts)).toMatchObject({ success: true });
     expect(await login(db, "old1", "เดิม-ลับ", opts)).toEqual({ success: false, message: "Invalid credentials" });

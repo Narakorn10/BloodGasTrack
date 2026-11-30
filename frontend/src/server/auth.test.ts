@@ -6,7 +6,7 @@ import { login } from "./actions/login";
 import { dispatch } from "./rpc";
 import { createSession, getSessionUser, SESSION_TTL_SECONDS } from "./auth";
 import { newServerDb } from "@/test/pglite-db";
-import { seedUser, seedUserWards, seedWard, sha256 } from "@/test/seed";
+import { prehashed, seedUser, seedUserWards, seedWard, sha256 } from "@/test/seed";
 
 let pg: PGlite;
 let db: Db;
@@ -17,7 +17,7 @@ beforeEach(async () => {
 afterEach(() => pg.close());
 
 const row = async (username: string) =>
-  (await db.query("SELECT password_state, password_hash, legacy_sha256 FROM users WHERE username = $1", [username])).rows[0];
+  (await db.query("SELECT password_state, password_hash, legacy_sha256, password_prehash FROM users WHERE username = $1", [username])).rows[0];
 
 describe("login: ใช้รหัสเดิม (SHA-256) ได้แล้วอัปเกรดเป็น bcrypt", () => {
   it("legacy_sha256 ล็อกอินด้วยรหัสจริงผ่าน และแถวกลายเป็น bcrypt + legacy_sha256 เป็น NULL", async () => {
@@ -29,7 +29,9 @@ describe("login: ใช้รหัสเดิม (SHA-256) ได้แล้�
     const r = await row("nurse1");
     expect(r.password_state).toBe("bcrypt");
     expect(r.legacy_sha256).toBeNull();
-    expect(await bcrypt.compare("ทดสอบ123", String(r.password_hash))).toBe(true);
+    // อัปเกรดจาก SHA-256 เก็บแบบ pre-hash (0004)
+    expect(r.password_prehash).toBe(true);
+    expect(await bcrypt.compare(prehashed("ทดสอบ123"), String(r.password_hash))).toBe(true);
     // ล็อกอินครั้งถัดไปใช้ bcrypt
     expect(await login(db, "nurse1", "ทดสอบ123", opts)).toMatchObject({ success: true });
   });
@@ -287,5 +289,19 @@ describe("login: รหัสชั่วคราว (0003)", () => {
     const n = await seedUser(db, { username: "norm1" });
     expect((await getSessionUser(db, await createSession(db, t)))?.mustChangePassword).toBe(true);
     expect((await getSessionUser(db, await createSession(db, n)))?.mustChangePassword).toBe(false);
+  });
+});
+
+describe("login: รหัสแบบ pre-hash (0004)", () => {
+  it("ผู้ใช้ pre-hash ล็อกอินด้วยรหัสเต็มที่ยาวเกิน 72 ไบต์ได้ และรหัสที่ต่างที่ท้ายไม่ผ่าน", async () => {
+    const pw = "ไทยยาว".repeat(8) + "-ท้าย"; // > 72 ไบต์
+    await seedUser(db, { username: "pre1", password: pw, prehash: true });
+    expect(await login(db, "pre1", pw, opts)).toMatchObject({ success: true });
+    expect(await login(db, "pre1", pw.slice(0, -1) + "ก", opts)).toEqual({ success: false, message: "Invalid credentials" });
+  });
+
+  it("ผู้ใช้ pre-hash ใช้ตัวแฮชแบบตรง ๆ (รหัสที่ถูกแฮชเอง) ไม่ได้", async () => {
+    await seedUser(db, { username: "pre1", password: "ลับสมมติ", prehash: true });
+    expect(await login(db, "pre1", prehashed("ลับสมมติ"), opts)).toEqual({ success: false, message: "Invalid credentials" });
   });
 });

@@ -1,8 +1,7 @@
-import bcrypt from "bcryptjs";
 import type { Db } from "../db";
 import { sha256Hex, type SessionUser } from "../auth";
 import { RpcError } from "../errors";
-import { isLockedOut, matchesStoredPassword, recordAttempt, TOO_MANY_ATTEMPTS } from "../credentials";
+import { hashNewPassword, isLockedOut, matchesStoredPassword, recordAttempt, TOO_MANY_ATTEMPTS } from "../credentials";
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "../admin/policy";
 import { normalizeRequestId, withAdminTx } from "../admin/guard";
 import { writeAdminAudit } from "../admin/audit";
@@ -35,7 +34,7 @@ export async function changePasswordForUser(db: Db, user: SessionUser, body: Rec
     if (typeof current !== "string" || current.trim() === "") return { ok: false, message: INVALID };
 
     const found = await tx.query(
-      `SELECT password_state, password_hash, legacy_sha256, password_must_change,
+      `SELECT password_state, password_hash, legacy_sha256, password_prehash, password_must_change,
               (password_temp_expires_at IS NOT NULL AND password_temp_expires_at <= now()) AS temp_expired
          FROM users WHERE id = $1 AND active AND deleted_at IS NULL FOR UPDATE`,
       [user.id],
@@ -53,9 +52,9 @@ export async function changePasswordForUser(db: Db, user: SessionUser, body: Rec
     await recordAttempt(tx, user.username, true);
     if (await matchesStoredPassword(row, newPassword)) return { ok: false, message: "New password must be different from the current password" };
 
-    const hash = await bcrypt.hash(newPassword, opts.bcryptCost ?? BCRYPT_COST);
+    const hash = await hashNewPassword(newPassword, opts.bcryptCost ?? BCRYPT_COST);
     await tx.query(
-      `UPDATE users SET password_hash = $2, legacy_sha256 = NULL, password_state = 'bcrypt',
+      `UPDATE users SET password_hash = $2, legacy_sha256 = NULL, password_state = 'bcrypt', password_prehash = true,
                         password_must_change = false, password_temp_expires_at = NULL, updated_at = now()
         WHERE id = $1`,
       [user.id, hash],

@@ -3,7 +3,7 @@
 // ข้อมูลทั้งหมดเป็นค่าสมมติ ไม่มีรหัสผ่านจริง ไม่ต่อ Neon / Vercel / Google Sheets
 import type { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { applyMigration, asApp, failure, newDb, newDbAt0001, newDbAt0002, newEmptyDb, readMigration } from "../../test/pglite";
+import { applyMigration, asApp, failure, newDb, newDbAt0001, newDbAt0002, newDbAt0003, newEmptyDb, readMigration } from "../../test/pglite";
 
 const SHA256_OF_NOTHING = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"; // ค่าแฮชตัวอย่าง 64 ตัวฐาน 16 (ไม่ใช่รหัสของใคร)
 const BCRYPT_LIKE = "$2b$10$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ01234"; // รูปแบบสมมติ ขึ้นต้น $2
@@ -298,7 +298,7 @@ describe("line_pending: ต้องตั้ง consumed_at ก่อนสร�
 });
 
 describe("ไฟล์ migration ไม่มีรหัสผ่านหรือความลับ", () => {
-  for (const file of ["0001_init.sql", "0001_init_rollback.sql", "0002_user_wards.sql", "0002_user_wards_rollback.sql", "0003_settings.sql", "0003_settings_rollback.sql"]) {
+  for (const file of ["0001_init.sql", "0001_init_rollback.sql", "0002_user_wards.sql", "0002_user_wards_rollback.sql", "0003_settings.sql", "0003_settings_rollback.sql", "0004_prehash.sql", "0004_prehash_rollback.sql"]) {
     it(`${file} ไม่มีรหัสผ่าน แฮชรหัส หรือ connection string`, () => {
       const text = readMigration(file);
       expect(text).not.toMatch(/PASSWORD\s+'/i); // CREATE ROLE ... PASSWORD '...'
@@ -314,12 +314,14 @@ describe("ไฟล์ migration ไม่มีรหัสผ่านหร�
 describe("ไฟล์ย้อนกลับ (rollback)", () => {
   it("ลบตารางครบและ role แอป แล้วรันซ้ำได้ ไม่ error", async () => {
     expect((await publicTables(db)).length).toBe(EXPECTED_TABLES.length);
+    await applyMigration(db, "0004_prehash_rollback.sql");
     await applyMigration(db, "0003_settings_rollback.sql");
     await applyMigration(db, "0002_user_wards_rollback.sql");
     await applyMigration(db, "0001_init_rollback.sql");
     expect(await publicTables(db)).toEqual([]);
     const role = await db.query("SELECT 1 FROM pg_roles WHERE rolname = 'bgt_app'");
     expect(role.rows).toHaveLength(0);
+    await applyMigration(db, "0004_prehash_rollback.sql");
     await applyMigration(db, "0003_settings_rollback.sql"); // รันซ้ำ (บนฐานว่าง)
     await applyMigration(db, "0002_user_wards_rollback.sql");
     await applyMigration(db, "0001_init_rollback.sql");
@@ -327,15 +329,18 @@ describe("ไฟล์ย้อนกลับ (rollback)", () => {
   });
 
   it("ย้อนกลับแล้วรัน 0001_init.sql ใหม่ได้ (วนซ้อมได้) และบนฐานว่างก็ย้อนกลับได้โดยไม่ error", async () => {
+    await applyMigration(db, "0004_prehash_rollback.sql");
     await applyMigration(db, "0003_settings_rollback.sql");
     await applyMigration(db, "0002_user_wards_rollback.sql");
     await applyMigration(db, "0001_init_rollback.sql");
     await applyMigration(db, "0001_init.sql");
     await applyMigration(db, "0002_user_wards.sql");
     await applyMigration(db, "0003_settings.sql");
+    await applyMigration(db, "0004_prehash.sql");
     expect(await publicTables(db)).toEqual(EXPECTED_TABLES);
     const empty = newEmptyDb();
     try {
+      await applyMigration(empty, "0004_prehash_rollback.sql");
       await applyMigration(empty, "0003_settings_rollback.sql");
       await applyMigration(empty, "0002_user_wards_rollback.sql");
       await applyMigration(empty, "0001_init_rollback.sql");
@@ -376,6 +381,7 @@ describe("0002: user_wards (ช่างดูแลหลายหอ)", () => 
   it("rollback 0002 ลบแค่ user_wards: 0001 ยังสมบูรณ์ (ตารางเดิมและข้อมูลเดิมอยู่ครบ) และรันซ้ำได้", async () => {
     const w = await addWard("WardA");
     await addUser("nurse1", w);
+    await applyMigration(db, "0004_prehash_rollback.sql");
     await applyMigration(db, "0003_settings_rollback.sql");
     await applyMigration(db, "0002_user_wards_rollback.sql");
     await applyMigration(db, "0002_user_wards_rollback.sql");
@@ -493,7 +499,9 @@ describe("0003: ตั้งค่า (รหัสชั่วคราว + ad
     const w = await addWard("WardA");
     const t = await addUser("tech1");
     await db.query("INSERT INTO user_wards(user_id, ward_id) VALUES ($1, $2)", [t, w]);
+    await applyMigration(db, "0004_prehash_rollback.sql");
     await applyMigration(db, "0003_settings_rollback.sql");
+    await applyMigration(db, "0004_prehash_rollback.sql");
     await applyMigration(db, "0003_settings_rollback.sql");
     expect(await publicTables(db)).toEqual(EXPECTED_TABLES.filter((x) => x !== "admin_audit"));
     const cols = await db.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name IN ('password_must_change','password_temp_expires_at')");
@@ -515,6 +523,83 @@ describe("0003: ตั้งค่า (รหัสชั่วคราว + ad
       await applyMigration(d, "0003_settings.sql");
       const r = await d.query<{ username: string; m: boolean }>("SELECT username, password_must_change AS m FROM users");
       expect(r.rows).toEqual([{ username: "old1", m: false }]);
+    } finally {
+      await d.close();
+    }
+  });
+});
+
+describe("0004: password_prehash (รหัสใหม่ใช้ SHA-256 → base64 ก่อน bcrypt)", () => {
+  const HASH = BCRYPT_LIKE;
+  const insertUser = (username: string, state: string, prehash: boolean) =>
+    failure(
+      db,
+      `INSERT INTO users(username, password_state, password_hash, legacy_sha256, role, password_prehash)
+       VALUES ($1, $2, $3, $4, 'ward', $5)`,
+      [username, state, state === "bcrypt" ? HASH : null, state === "legacy_sha256" ? SHA256_OF_NOTHING : null, prehash],
+    );
+
+  it("ผู้ใช้เดิมได้ค่าเริ่มต้น password_prehash = false (bcrypt ตรง ๆ ล็อกอินต่อได้)", async () => {
+    await addUser("old1");
+    const r = await db.query<{ p: boolean }>("SELECT password_prehash AS p FROM users WHERE username = 'old1'");
+    expect(r.rows).toEqual([{ p: false }]);
+  });
+
+  it("password_prehash = true ใช้ได้เฉพาะสถานะ bcrypt (legacy_sha256 / must_reset ถูกปฏิเสธ)", async () => {
+    expect(await insertUser("a1", "bcrypt", true)).toBeNull();
+    expect(await insertUser("a2", "bcrypt", false)).toBeNull();
+    expect(await insertUser("l1", "legacy_sha256", true)).toMatch(/users_prehash_requires_bcrypt/);
+    expect(await insertUser("r1", "must_reset", true)).toMatch(/users_prehash_requires_bcrypt/);
+    expect(await insertUser("l2", "legacy_sha256", false)).toBeNull();
+  });
+
+  it("ใช้ร่วมกับรหัสชั่วคราวของ 0003 ได้ (bcrypt + prehash + must_change + หมดอายุ)", async () => {
+    expect(
+      await failure(
+        db,
+        "INSERT INTO users(username, password_state, password_hash, role, password_prehash, password_must_change, password_temp_expires_at) VALUES ('t1', 'bcrypt', $1, 'ward', true, true, now() + interval '1 day')",
+        [HASH],
+      ),
+    ).toBeNull();
+  });
+
+  it("role แอป (bgt_app) แก้คอลัมน์ใหม่ได้ (สิทธิ์ UPDATE ระดับตารางจาก 0001)", async () => {
+    const u = await addUser("x1");
+    expect(await asApp(db, () => failure(db, "UPDATE users SET password_state = 'bcrypt', password_hash = $2, password_prehash = true WHERE id = $1", [u, HASH]))).toBeNull();
+  });
+
+  it("rollback 0004: ผู้ใช้ prehash ถูกตั้งเป็น must_reset (แอดมินรีเซ็ตให้) ผู้ใช้ bcrypt ตรง ๆ ไม่ถูกแตะ; รันซ้ำได้; 0003 ยังสมบูรณ์; ใส่กลับได้", async () => {
+    expect(await insertUser("pre1", "bcrypt", true)).toBeNull();
+    expect(await insertUser("plain1", "bcrypt", false)).toBeNull();
+    await applyMigration(db, "0004_prehash_rollback.sql");
+    await applyMigration(db, "0004_prehash_rollback.sql");
+    const col = await db.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'password_prehash'");
+    expect(col.rows).toHaveLength(0);
+    const rows = await db.query<{ username: string; password_state: string; has_hash: boolean }>(
+      "SELECT username, password_state, password_hash IS NOT NULL AS has_hash FROM users ORDER BY username",
+    );
+    expect(rows.rows).toEqual([
+      { username: "plain1", password_state: "bcrypt", has_hash: true },
+      { username: "pre1", password_state: "must_reset", has_hash: false },
+    ]);
+    const m = await db.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'password_must_change'");
+    expect(m.rows).toHaveLength(1);
+    expect(await publicTables(db)).toEqual(EXPECTED_TABLES);
+    await applyMigration(db, "0004_prehash.sql");
+    expect(await insertUser("again1", "bcrypt", true)).toBeNull();
+  });
+
+  it("0004 ใช้บนฐานที่รันถึง 0003 และมีผู้ใช้ (รวมรหัสชั่วคราว) อยู่แล้วได้ โดยผู้ใช้เดิมไม่ถูกแตะ", async () => {
+    const d = await newDbAt0003();
+    try {
+      await d.query(
+        "INSERT INTO users(username, password_state, password_hash, role, password_must_change, password_temp_expires_at) VALUES ('t1', 'bcrypt', $1, 'ward', true, now() + interval '1 day')",
+        [HASH],
+      );
+      await d.query("INSERT INTO users(username, password_state, role) VALUES ('imp1', 'must_reset', 'ward')");
+      await applyMigration(d, "0004_prehash.sql");
+      const r = await d.query<{ username: string; p: boolean; m: boolean }>("SELECT username, password_prehash AS p, password_must_change AS m FROM users ORDER BY username");
+      expect(r.rows).toEqual([{ username: "imp1", p: false, m: false }, { username: "t1", p: false, m: true }]);
     } finally {
       await d.close();
     }

@@ -9,7 +9,7 @@ import { login, MAX_FAILED_ATTEMPTS } from "./actions/login";
 import { changePasswordForUser } from "./actions/change-password";
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "./admin/policy";
 import { newServerDb } from "@/test/pglite-db";
-import { seedUser, sha256 } from "@/test/seed";
+import { prehashed, seedUser, sha256 } from "@/test/seed";
 
 let pg: PGlite;
 let db: Db;
@@ -37,7 +37,7 @@ async function who(username: string, o: Partial<Parameters<typeof seedUser>[1]> 
 const change = (w: Who, body: Record<string, unknown>) =>
   changePasswordForUser(db, w.user, { currentPassword: CURRENT, newPassword: NEXT, requestId: rid(), sessionToken: w.token, ...body }, opts);
 const userRow = async (id: number): Promise<Record<string, unknown>> =>
-  (await pg.query("SELECT password_state, password_hash, legacy_sha256, password_must_change AS must, password_temp_expires_at AS exp FROM users WHERE id = $1", [id])).rows[0] as Record<string, unknown>;
+  (await pg.query("SELECT password_state, password_hash, legacy_sha256, password_must_change AS must, password_temp_expires_at AS exp, password_prehash AS prehash FROM users WHERE id = $1", [id])).rows[0] as Record<string, unknown>;
 
 describe("changePassword: สำเร็จ", () => {
   it("ตั้งรหัสใหม่เป็น bcrypt, ล้างสถานะชั่วคราว, ล็อกอินด้วยรหัสใหม่ได้ และรหัสเดิมใช้ไม่ได้", async () => {
@@ -45,7 +45,10 @@ describe("changePassword: สำเร็จ", () => {
     expect(await change(w, {})).toEqual({ success: true });
     const r = await userRow(w.userId);
     expect(r).toMatchObject({ password_state: "bcrypt", must: false, exp: null });
-    expect(await bcrypt.compare(NEXT, String(r.password_hash))).toBe(true);
+    // รหัสใหม่เก็บแบบ pre-hash (0004): bcrypt ของ base64(sha256(รหัส)) ไม่ใช่รหัสตรง ๆ
+    expect(r.prehash).toBe(true);
+    expect(await bcrypt.compare(prehashed(NEXT), String(r.password_hash))).toBe(true);
+    expect(await bcrypt.compare(NEXT, String(r.password_hash))).toBe(false);
     expect(await login(db, "nurse1", NEXT, opts)).toMatchObject({ success: true });
     expect(await login(db, "nurse1", CURRENT, opts)).toEqual({ success: false, message: "Invalid credentials" });
   });
@@ -167,6 +170,69 @@ describe("changePassword: ปฏิเสธ", () => {
     await pg.query("UPDATE users SET password_temp_expires_at = now() - interval '1 minute' WHERE id = $1", [w.userId]);
     await expect(change(w, {})).rejects.toThrow("Temporary password expired");
     expect((await userRow(w.userId)).must).toBe(true);
+  });
+});
+
+describe("รหัสยาว: pre-hash ทำให้ทุกตัวอักษรถูกใช้ตรวจจริง (ไม่ถูก bcrypt ตัดที่ 72 ไบต์)", () => {
+  const THAI_30 = "กขคงจฉชซฌญ".repeat(3).slice(0, 30); // ไทย 30 ตัว = 90 ไบต์
+  const ASCII_100 = "pw-" + "x".repeat(96) + "-end"; // 103 ไบต์
+  const cases: Array<[string, string]> = [
+    ["ไทย 30 ตัว (90 ไบต์)", THAI_30],
+    ["ASCII 103 ไบต์", ASCII_100],
+    ["ASCII 73 ไบต์ (เกิน 72 ไป 1)", "y".repeat(72) + "Z"],
+    ["ไทย 25 ตัว (75 ไบต์)", "ก".repeat(25)],
+    ["ยาวสูงสุด 128 ตัวอักษร", "q".repeat(PASSWORD_MAX_LENGTH)],
+  ];
+  it.each(cases)("ตั้ง%s ได้ ล็อกอินด้วยรหัสเต็มได้ และรหัสที่ต่างกันที่ท้ายสุดต้องไม่ผ่าน", async (_n, pw) => {
+    const w = await who("nurse1");
+    expect(await change(w, { newPassword: pw })).toEqual({ success: true });
+    expect(await login(db, "nurse1", pw, opts)).toMatchObject({ success: true });
+    const lastCharChanged = pw.slice(0, -1) + (pw.endsWith("Z") ? "Y" : "Z");
+    expect(await login(db, "nurse1", lastCharChanged, opts)).toEqual({ success: false, message: "Invalid credentials" });
+    expect(await login(db, "nurse1", pw.slice(0, Math.floor(pw.length / 2)), opts)).toEqual({ success: false, message: "Invalid credentials" });
+  });
+
+  it("ผู้ใช้ที่ตั้งรหัสยาวแล้วเปลี่ยนต่อได้: รหัสปัจจุบันต้องตรงทั้งสตริง; รหัสใหม่ที่ต่างแค่ท้าย ไม่ถือว่าซ้ำรหัสเดิม", async () => {
+    const w = await who("nurse1");
+    const long = "z".repeat(80) + "1";
+    await change(w, { newPassword: long });
+    await expect(change(w, { currentPassword: "z".repeat(80) + "2", newPassword: NEXT })).rejects.toThrow("Invalid credentials");
+    await expect(change(w, { currentPassword: long, newPassword: long })).rejects.toThrow("New password must be different from the current password");
+    await expect(change(w, { currentPassword: long, newPassword: "z".repeat(80) + "2" })).resolves.toEqual({ success: true });
+  });
+
+  it("เกิน 128 ตัวอักษรยังถูกปฏิเสธด้วยข้อความเฉพาะ (กฎเดิมคงอยู่)", async () => {
+    const w = await who("nurse1");
+    await expect(change(w, { newPassword: "a".repeat(PASSWORD_MAX_LENGTH + 1) })).rejects.toThrow(`Password must be at most ${PASSWORD_MAX_LENGTH} characters`);
+  });
+});
+
+describe("ผู้ใช้เดิม (bcrypt ตรง ๆ / legacy_sha256) ล็อกอินและเปลี่ยนรหัสได้ต่อ", () => {
+  it("bcrypt ตรง ๆ (password_prehash = false): ล็อกอินได้ และเปลี่ยนรหัสแล้วกลายเป็น pre-hash", async () => {
+    const w = await who("old1");
+    expect((await userRow(w.userId)).prehash).toBe(false);
+    expect(await login(db, "old1", CURRENT, opts)).toMatchObject({ success: true });
+    await change(w, {});
+    expect((await userRow(w.userId)).prehash).toBe(true);
+  });
+
+  it("bcrypt ตรง ๆ ที่รหัสยาวเกิน 72 ไบต์: ล็อกอินแบบเดิมได้ (พฤติกรรมเดิมไม่เปลี่ยน)", async () => {
+    const longOld = "o".repeat(80);
+    await seedUser(db, { username: "old2", password: longOld });
+    expect(await login(db, "old2", longOld, opts)).toMatchObject({ success: true });
+  });
+
+  it("เปลี่ยนรหัสของผู้ใช้ pre-hash ที่มีอยู่แล้วได้ (ตรวจรหัสปัจจุบันแบบ pre-hash)", async () => {
+    const w = await who("pre1", { prehash: true });
+    expect(await login(db, "pre1", CURRENT, opts)).toMatchObject({ success: true });
+    await expect(change(w, { currentPassword: "ผิด" })).rejects.toThrow("Invalid credentials");
+    await expect(change(w, {})).resolves.toEqual({ success: true });
+  });
+
+  it("legacy_sha256 เปลี่ยนรหัสเองแล้วเป็น bcrypt + pre-hash", async () => {
+    const w = await who("leg1", { state: "legacy_sha256" });
+    await change(w, {});
+    expect(await userRow(w.userId)).toMatchObject({ password_state: "bcrypt", prehash: true });
   });
 });
 

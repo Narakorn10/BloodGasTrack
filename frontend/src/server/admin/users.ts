@@ -1,8 +1,8 @@
-import bcrypt from "bcryptjs";
 import type { Db, Queryable } from "../db";
 import type { SessionUser } from "../auth";
 import { RpcError } from "../errors";
 import { BCRYPT_COST } from "../actions/login";
+import { hashNewPassword } from "../credentials";
 import { findWard } from "../actions/wards";
 import { assertNotLastAdmin, normalizeRequestId, requireAdmin, withAdminTx } from "./guard";
 import { writeAdminAudit, type AdminAuditChange } from "./audit";
@@ -135,9 +135,9 @@ const credentialKind = (t: Target) => (t.password_state === "must_reset" ? "need
 // รหัสชั่วคราว: เก็บเฉพาะ bcrypt + ตั้งให้ต้องเปลี่ยนและหมดอายุใน TEMP_PASSWORD_TTL_HOURS ชั่วโมง (ค่าที่ส่งกลับให้แอดมินครั้งเดียว)
 async function issueTempPassword(tx: Queryable, userId: number, cost: number): Promise<string> {
   const temporaryPassword = generateTempPassword();
-  const hash = await bcrypt.hash(temporaryPassword, cost);
+  const hash = await hashNewPassword(temporaryPassword, cost);
   await tx.query(
-    `UPDATE users SET password_hash = $2, legacy_sha256 = NULL, password_state = 'bcrypt', password_must_change = true,
+    `UPDATE users SET password_hash = $2, legacy_sha256 = NULL, password_state = 'bcrypt', password_prehash = true, password_must_change = true,
                       password_temp_expires_at = now() + ($3::int * interval '1 hour'), updated_at = now()
       WHERE id = $1`,
     [userId, hash, TEMP_PASSWORD_TTL_HOURS],

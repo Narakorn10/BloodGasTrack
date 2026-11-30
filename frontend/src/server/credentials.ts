@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import bcrypt from "bcryptjs";
 import type { Queryable } from "./db";
 import { sha256Hex } from "./auth";
@@ -33,9 +33,15 @@ export const recordAttempt = (q: Queryable, name: string, success: boolean) =>
 
 type StoredCredential = Record<string, unknown>;
 
-// เทียบรหัสกับของที่เก็บไว้ (bcrypt หรือ SHA-256 เดิม); must_reset หรือสถานะอื่น = ไม่ตรงเสมอ
+// pre-hash (0004): base64(sha256(รหัส)) เป็น ASCII 44 ตัวเสมอ จึงอยู่ในขีดจำกัด 72 ไบต์ของ bcrypt และทุกตัวอักษรของรหัสถูกใช้ตรวจจริง
+const prehash = (password: string) => createHash("sha256").update(password, "utf8").digest("base64");
+
+// แฮชรหัสใหม่ทุกกรณี (ตั้งเอง/รหัสชั่วคราว/อัปเกรดจาก SHA-256); ผู้เรียกต้องตั้ง password_prehash = true คู่กับผลนี้
+export const hashNewPassword = (password: string, cost: number): Promise<string> => bcrypt.hash(prehash(password), cost);
+
+// เทียบรหัสกับของที่เก็บไว้ (bcrypt ตรง ๆ ของผู้ใช้เดิม / bcrypt แบบ pre-hash / SHA-256 เดิม); must_reset หรือสถานะอื่น = ไม่ตรงเสมอ
 export async function matchesStoredPassword(u: StoredCredential, password: string): Promise<boolean> {
-  if (u.password_state === "bcrypt") return bcrypt.compare(password, String(u.password_hash));
+  if (u.password_state === "bcrypt") return bcrypt.compare(u.password_prehash === true ? prehash(password) : password, String(u.password_hash));
   if (u.password_state === "legacy_sha256") return equalHex(String(u.legacy_sha256), sha256Hex(password));
   return false;
 }

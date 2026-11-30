@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import bcrypt from "bcryptjs";
 import type { Db } from "../db";
 import { createSession } from "../auth";
-import { isLockedOut, matchesStoredPassword, recordAttempt, TOO_MANY_ATTEMPTS } from "../credentials";
+import { hashNewPassword, isLockedOut, matchesStoredPassword, recordAttempt, TOO_MANY_ATTEMPTS } from "../credentials";
 
 export const BCRYPT_COST = 12;
 export { ATTEMPT_WINDOW_MINUTES, MAX_FAILED_ATTEMPTS } from "../credentials";
@@ -30,7 +30,7 @@ export async function login(db: Db, username: unknown, password: unknown, opts: 
   const record = (success: boolean) => recordAttempt(db, name, success);
 
   const found = await db.query(
-    `SELECT u.id, u.username, u.full_name, u.role, u.company, u.active, u.password_state, u.password_hash, u.legacy_sha256,
+    `SELECT u.id, u.username, u.full_name, u.role, u.company, u.active, u.password_state, u.password_hash, u.legacy_sha256, u.password_prehash,
             u.password_must_change, (u.password_temp_expires_at IS NOT NULL AND u.password_temp_expires_at <= now()) AS temp_expired,
             COALESCE(w.name, '') AS ward
        FROM users u LEFT JOIN wards w ON w.id = u.ward_id
@@ -59,9 +59,9 @@ export async function login(db: Db, username: unknown, password: unknown, opts: 
 
   if (u.password_state === "legacy_sha256") {
     try {
-      const upgraded = await bcrypt.hash(password, cost);
+      const upgraded = await hashNewPassword(password, cost);
       await db.query(
-        `UPDATE users SET password_hash = $2, legacy_sha256 = NULL, password_state = 'bcrypt', updated_at = now()
+        `UPDATE users SET password_hash = $2, legacy_sha256 = NULL, password_state = 'bcrypt', password_prehash = true, updated_at = now()
           WHERE id = $1 AND password_state = 'legacy_sha256'`,
         [u.id, upgraded],
       );
