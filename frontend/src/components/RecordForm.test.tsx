@@ -64,12 +64,14 @@ describe("RecordForm", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("ค่า 0.5 / 1 ถูกปฏิเสธ (เซิร์ฟเวอร์จะตีความเป็นสัดส่วน)", async () => {
+  it("พิมพ์ 1 ส่งไปเป็น 1 (ไม่ถูกปฏิเสธ ไม่กลายเป็น 100)", async () => {
     const u = userEvent.setup();
     open();
     await u.type(pct("Reagent เหลือ (%)"), "1");
     await u.click(screen.getByRole("button", { name: "ตรวจและบันทึก" }));
-    expect(screen.getByRole("alert").textContent).toMatch(/ค่า 0–1/);
+    await u.click(screen.getByRole("button", { name: "ยืนยันบันทึก" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect((post.mock.calls[0][1] as { data: Record<string, unknown> }).data).toMatchObject({ reagent: 1 });
   });
 
   it("กด 'ตรวจและบันทึก' → หน้ายืนยันแสดงค่าที่เปลี่ยน; ยืนยันแล้วส่ง saveRecord พร้อม requestId", async () => {

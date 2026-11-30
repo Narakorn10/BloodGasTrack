@@ -90,11 +90,10 @@ describe("validateDraft", () => {
   it('"105" → ต้องอยู่ระหว่าง 0–100', () => expect(validateDraft(withReagent("105")).reagent).toBe("ต้องอยู่ระหว่าง 0–100"));
   it("พิมพ์ไม่ใช่ตัวเลข → ข้อความไทยใต้ช่องนั้น", () => expect(validateDraft(withReagent("abc")).reagent).toBe("กรุณาใส่ตัวเลข เช่น 85"));
   it('"" ไม่ผิด (= ใช้ค่าเดิม)', () => expect(validateDraft(withReagent(""))).toEqual({}));
-  it("ค่า 0 < n ≤ 1 ถูกบล็อก เพราะเซิร์ฟเวอร์ตีความเป็นสัดส่วน ×100 (1 → 100)", () => {
-    expect(validateDraft(withReagent("1")).reagent).toMatch(/^ค่า 0–1/);
-    expect(validateDraft(withReagent("0.5")).reagent).toMatch(/^ค่า 0–1/);
-    expect(validateDraft(withReagent("0"))).toEqual({});
-    expect(validateDraft(withReagent("2"))).toEqual({});
+  it("ค่า 0 < n ≤ 1 ใช้ได้ เป็นเปอร์เซ็นต์ตรง ๆ (เซิร์ฟเวอร์ไม่คูณ 100)", () => {
+    for (const v of ["1", "0.5", "0,5", "0", "2"]) expect(validateDraft(withReagent(v))).toEqual({});
+    expect(draftToSavePayload(withReagent("0,5")).reagent).toBe(0.5);
+    expect(draftToSavePayload(withReagent("1")).reagent).toBe(1);
   });
   it("วันที่ไม่ใช่วันจริง → ข้อผิด; รูปแบบ yyyy-mm-dd เท่านั้น", () => {
     const d = setDraftField(draftFromLastRecord(WARD, last), "washExpiry", "2027-02-30");

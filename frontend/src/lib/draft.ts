@@ -84,10 +84,8 @@ export type ParsedPercent = { ok: true; value: number } | { ok: false; error: st
 
 const PERCENT_FORMAT = "กรุณาใส่ตัวเลข เช่น 85";
 const PERCENT_RANGE = "ต้องอยู่ระหว่าง 0–100";
-// เซิร์ฟเวอร์ (parseAnyNum) ถือค่า 0 < n ≤ 1 เป็นสัดส่วนแล้วคูณ 100 จึงส่ง 1 หรือ 0.5 ไปตรง ๆ ไม่ได้
-const PERCENT_FRACTION = "ค่า 0–1 ระบบจะอ่านเป็นสัดส่วน กรุณาพิมพ์ 0 หรือค่าตั้งแต่ 2 ขึ้นไป";
 
-/** "85%" → 85, "85,5" → 85.5; ไม่ตัดสินเรื่องช่วง 0<n≤1 (ดู validateDraft) */
+/** "85%" → 85, "85,5" → 85.5 */
 export function parsePercent(raw: number | string): ParsedPercent {
   const text = typeof raw === "number" ? String(raw) : raw.trim().replace(/\s*%$/, "").replace(",", ".");
   if (!/^-?\d+(\.\d+)?$/.test(text)) return { ok: false, error: PERCENT_FORMAT };
@@ -115,7 +113,6 @@ export function validateDraft(d: RecordDraft): Partial<Record<ReadingKey, string
     if (isPercentKey(key)) {
       const p = parsePercent(v as number | string);
       if (!p.ok) errors[key] = p.error;
-      else if (p.value > 0 && p.value <= 1) errors[key] = PERCENT_FRACTION;
     } else if (key.endsWith("Expiry")) {
       if (!isRealDate(String(v).trim())) errors[key] = "วันที่ไม่ถูกต้อง";
     } else if (String(v).trim().length > MAX_LOT_LENGTH) {
