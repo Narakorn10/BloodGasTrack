@@ -1,9 +1,9 @@
 "use client";
 
-import { Droplets, LogOut } from "lucide-react";
+import { Droplets, LogOut, Settings } from "lucide-react";
+import Link from "next/link";
+import { roleLabel } from "@/lib/roles";
 import type { SessionUser } from "@/lib/session";
-
-const ROLE_LABEL: Record<string, string> = { admin: "ผู้ดูแลระบบ", technician: "ช่างบริการ", ward: "ผู้ใช้หอ" };
 
 interface HeaderProps {
   user: SessionUser;
@@ -12,7 +12,7 @@ interface HeaderProps {
 }
 
 export function Header({ user, onLogout, loggingOut = false }: HeaderProps) {
-  const role = ROLE_LABEL[user.role.trim().toLowerCase()] ?? "ผู้ใช้";
+  const role = roleLabel(user.role);
   return (
     <header className="border-b border-border bg-card">
       <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3 px-4 py-3">
@@ -25,16 +25,26 @@ export function Header({ user, onLogout, loggingOut = false }: HeaderProps) {
             <p className="truncate text-sm leading-tight text-muted-foreground">{user.company || role}</p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onLogout}
-          disabled={loggingOut}
-          aria-label="ออกจากระบบ"
-          className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-control border border-input px-3 font-semibold text-foreground disabled:opacity-60"
-        >
-          <LogOut aria-hidden size={20} />
-          <span className="hidden sm:inline">ออกจากระบบ</span>
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          <Link
+            href="/dashboard/settings"
+            aria-label="ตั้งค่า"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-control border border-input px-3 font-semibold text-foreground"
+          >
+            <Settings aria-hidden size={20} />
+            <span className="hidden sm:inline">ตั้งค่า</span>
+          </Link>
+          <button
+            type="button"
+            onClick={onLogout}
+            disabled={loggingOut}
+            aria-label="ออกจากระบบ"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-control border border-input px-3 font-semibold text-foreground disabled:opacity-60"
+          >
+            <LogOut aria-hidden size={20} />
+            <span className="hidden sm:inline">ออกจากระบบ</span>
+          </button>
+        </div>
       </div>
     </header>
   );

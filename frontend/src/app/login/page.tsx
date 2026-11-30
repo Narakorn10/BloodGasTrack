@@ -18,7 +18,8 @@ export default function LoginPage() {
 
   useEffect(() => {
     purgeLegacyKeys();
-    if (getSession()) router.replace("/dashboard");
+    const existing = getSession();
+    if (existing) router.replace(existing.user.mustChangePassword ? "/change-password" : "/dashboard");
   }, [router]);
 
   async function onSubmit(e: FormEvent) {
@@ -28,6 +29,10 @@ export default function LoginPage() {
     setError("");
     const result = await signIn(username, password);
     if (result.ok) {
+      if (result.user.mustChangePassword) {
+        router.replace("/change-password");
+        return;
+      }
       router.replace(takeReturnTo() ?? "/dashboard");
       return;
     }

@@ -18,6 +18,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       // เข้าลิงก์ตรงโดยยังไม่ล็อกอิน: จำหน้าไว้ ล็อกอินแล้วกลับมาที่นี่
       expireSession(`${window.location.pathname}${window.location.search}`);
       router.replace("/login");
+    } else if (session?.user.mustChangePassword) {
+      // รหัสชั่วคราว: ใช้หน้าอื่นไม่ได้จนกว่าจะเปลี่ยนรหัส (เซิร์ฟเวอร์ปฏิเสธทุก action อื่นอยู่แล้ว)
+      router.replace("/change-password");
     }
   }, [session, router]);
 
@@ -27,7 +30,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     router.replace("/login");
   }
 
-  if (!session) return null;
+  if (!session || session.user.mustChangePassword) return null;
 
   return (
     <SessionContext.Provider value={session}>
