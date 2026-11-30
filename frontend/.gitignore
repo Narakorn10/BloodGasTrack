@@ -39,3 +39,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# ไฟล์ชื่อผู้ใช้+รหัสของบัญชีทดสอบ preview (scripts/seed-preview.ts) — ห้ามขึ้น repo
+.seed-credentials.local
