@@ -6,6 +6,8 @@
 //     node --env-file=migration/.env.local migration/verify.ts --input migration/exports/<โฟลเดอร์ส่งออก>
 //   ตรวจสิทธิ์ role แอปด้วย (เฉพาะ "branch ซ้อมของ Neon" เท่านั้น):
 //     เพิ่ม --rehearsal และตั้ง VERIFY_APP_DATABASE_URL = connection string ของ role bgt_app (คนละตัวกับ MIGRATION_DATABASE_URL)
+//   โหมดผู้ใช้และหอเท่านั้น: เพิ่ม --sheets Wards,Users (ใช้ค่าเดียวกับตอนนำเข้า) — ตรวจ wards/users/user_wards/import_raw และ no_password_material ครบ
+//     ข้ามการตรวจ Records/Logs (รายงานเป็น "ข้าม" ไม่ใช่ผ่าน)
 //   ตัวเลือก: --seed <เลข> (สุ่มตัวอย่างให้ทำซ้ำได้ ค่าเริ่มต้น 1) · --sample <จำนวนแถวต่อชีต ค่าเริ่มต้น 20> · --report <ไฟล์.json> · --code <Code.js>
 //
 // ความปลอดภัย:
@@ -18,8 +20,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { AUDIT_COLS, connectFromEnv, describeError, ImportStop, preparePlan, reportPathProblem, STATUS_COLS } from "./import.ts";
 import type { Col, DbRunner, Queryable } from "./import.ts";
-import { isPasswordHeader, looksLikeHash } from "./lib/convert.ts";
-import type { Plan } from "./lib/convert.ts";
+import { isPasswordHeader, looksLikeHash, parseSheetsOption } from "./lib/convert.ts";
+import type { Plan, SheetName } from "./lib/convert.ts";
 
 export interface Check { name: string; status: "pass" | "fail" | "skipped"; summary: string; problems: string[] }
 export interface SampleField { name: string; sheet: unknown; db: unknown; match: boolean }
@@ -32,6 +34,7 @@ export interface VerifyOptions {
   rehearsal?: boolean;
   seed?: number;
   sampleSize?: number;
+  sheets?: readonly SheetName[]; // โหมด --sheets (ต้องตรงกับตอนนำเข้า)
   codePath?: string;
   machineTimeZone?: string;
   reportPath?: string;
@@ -104,11 +107,12 @@ interface DbData {
   eventTypes: Record<string, number>;
   history: Record<string, { n: number; last: string | null }>;
   userCounts: { total: number; active: number; mustReset: number; legacy: number; byRole: Record<string, number> };
+  userWards: Set<string>; // "<username_key>|<ward name_key>" (อ่านเฉพาะโหมด --sheets)
 }
-async function readDb(tx: Queryable, batchId: string): Promise<DbData> {
+async function readDb(tx: Queryable, batchId: string, seed: boolean): Promise<DbData> {
   const q = async (sql: string, p?: unknown[]) => (await tx.query(sql, p)).rows;
   const counts: Record<string, number> = {};
-  for (const t of ["wards", "users", "reagent_status", "audit_log", "import_raw"]) counts[t] = num((await q(`SELECT count(*)::int AS n FROM ${t}`))[0].n);
+  for (const t of seed ? ["wards", "users", "user_wards", "import_raw"] : ["wards", "users", "reagent_status", "audit_log", "import_raw"]) counts[t] = num((await q(`SELECT count(*)::int AS n FROM ${t}`))[0].n);
   const sumSql = (t: string) => `SELECT ${PCTS.map((p) => `round(coalesce(sum(${p}),0)*100)::bigint::text AS ${p}_sum, count(${p})::int AS ${p}_n`).join(", ")} FROM ${t}`;
   const history: DbData["history"] = {};
   for (const r of await q(`SELECT w.name_key AS k, count(*)::int AS n, to_char(max(a.occurred_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS last FROM audit_log a JOIN wards w ON w.id = a.ward_id GROUP BY w.name_key`)) history[String(r.k)] = { n: num(r.n), last: (r.last as string) ?? null };
@@ -131,6 +135,7 @@ async function readDb(tx: Queryable, batchId: string): Promise<DbData> {
     eventTypes,
     history,
     userCounts: { total: num(uc.total), active: num(uc.active), mustReset: num(uc.must_reset), legacy: num(uc.legacy), byRole },
+    userWards: new Set(seed ? (await q("SELECT u.username_key || '|' || w.name_key AS k FROM user_wards uw JOIN users u ON u.id = uw.user_id JOIN wards w ON w.id = uw.ward_id")).map((r) => String(r.k)) : []),
   };
 }
 
@@ -183,35 +188,38 @@ function checkImportReport(plan: Plan, inputDir: string): Check {
   return { name: "import_report_consistent", status: problems.length ? "fail" : "pass", summary: problems.length ? "รายงานนำเข้าไม่ตรงกับไฟล์ส่งออก" : "รายงานนำเข้าตรงกับที่คำนวณจากไฟล์ส่งออก", problems };
 }
 
-function checkSums(plan: Plan, d: DbData): Check {
+function checkSums(plan: Plan, d: DbData, seed: boolean): Check {
   const problems: string[] = [];
   const cmp = (label: string, want: number, got: number) => { if (want !== got) problems.push(`${label}: ที่ควรเป็น ${want} พบ ${got}`); };
   const cents = (rows: Row[], p: string) => rows.reduce((a, r) => a + (typeof r[p] === "number" ? Math.round((r[p] as number) * 100) : 0), 0);
   const nonNull = (rows: Row[], p: string) => rows.filter((r) => typeof r[p] === "number").length;
-  for (const [t, rows] of [["audit_log", plan.audit.map((a) => a.values)], ["reagent_status", plan.status.map((s) => s.values)]] as const) {
+  // โหมด --sheets ไม่ตรวจผลรวม/เหตุการณ์/ประวัติ (ไม่มี Records/Logs) ตรวจเฉพาะส่วนผู้ใช้ด้านล่าง
+  if (!seed) for (const [t, rows] of [["audit_log", plan.audit.map((a) => a.values)], ["reagent_status", plan.status.map((s) => s.values)]] as const) {
     for (const p of PCTS) {
       cmp(`ผลรวม ${p} ของ ${t}`, cents(rows, p) / 100, num(d.sums[t][`${p}_sum`]) / 100);
       cmp(`จำนวนค่า ${p} ที่ไม่ว่างของ ${t}`, nonNull(rows, p), num(d.sums[t][`${p}_n`]));
     }
   }
-  cmp("จำนวน comment ที่ไม่ว่างของ audit_log", plan.audit.filter((a) => a.values.comment !== "" && a.values.comment !== null && a.values.comment !== undefined).length, d.commentsAudit);
-  const wantTypes: Record<string, number> = {};
-  for (const a of plan.audit) for (const t of a.values.event_types as string[]) wantTypes[t] = (wantTypes[t] ?? 0) + 1;
-  for (const t of new Set([...Object.keys(wantTypes), ...Object.keys(d.eventTypes)])) cmp(`จำนวนเหตุการณ์ชนิด ${t}`, wantTypes[t] ?? 0, d.eventTypes[t] ?? 0);
-  const wantHist: Record<string, { n: number; last: string }> = {};
-  for (const a of plan.audit) {
-    const iso = new Date(String(a.values.occurred_at)).toISOString();
-    const h = wantHist[a.wardKey] ?? { n: 0, last: iso };
-    h.n++;
-    if (iso > h.last) h.last = iso;
-    wantHist[a.wardKey] = h;
-  }
-  const wardName = new Map(plan.wards.map((w) => [w.key, w.name]));
-  for (const k of new Set([...Object.keys(wantHist), ...Object.keys(d.history)])) {
-    const name = wardName.get(k) ?? k;
-    const want = wantHist[k] ?? { n: 0, last: null }, got = d.history[k] ?? { n: 0, last: null };
-    if (want.n !== got.n) problems.push(`ประวัติหอ ${name}: จำนวนแถวไม่ตรง (ที่ควรมี ${want.n} พบ ${got.n})`);
-    else if (want.last !== got.last) problems.push(`ประวัติหอ ${name}: เวลาล่าสุดไม่ตรง`);
+  if (!seed) {
+    cmp("จำนวน comment ที่ไม่ว่างของ audit_log", plan.audit.filter((a) => a.values.comment !== "" && a.values.comment !== null && a.values.comment !== undefined).length, d.commentsAudit);
+    const wantTypes: Record<string, number> = {};
+    for (const a of plan.audit) for (const t of a.values.event_types as string[]) wantTypes[t] = (wantTypes[t] ?? 0) + 1;
+    for (const t of new Set([...Object.keys(wantTypes), ...Object.keys(d.eventTypes)])) cmp(`จำนวนเหตุการณ์ชนิด ${t}`, wantTypes[t] ?? 0, d.eventTypes[t] ?? 0);
+    const wantHist: Record<string, { n: number; last: string }> = {};
+    for (const a of plan.audit) {
+      const iso = new Date(String(a.values.occurred_at)).toISOString();
+      const h = wantHist[a.wardKey] ?? { n: 0, last: iso };
+      h.n++;
+      if (iso > h.last) h.last = iso;
+      wantHist[a.wardKey] = h;
+    }
+    const wardName = new Map(plan.wards.map((w) => [w.key, w.name]));
+    for (const k of new Set([...Object.keys(wantHist), ...Object.keys(d.history)])) {
+      const name = wardName.get(k) ?? k;
+      const want = wantHist[k] ?? { n: 0, last: null }, got = d.history[k] ?? { n: 0, last: null };
+      if (want.n !== got.n) problems.push(`ประวัติหอ ${name}: จำนวนแถวไม่ตรง (ที่ควรมี ${want.n} พบ ${got.n})`);
+      else if (want.last !== got.last) problems.push(`ประวัติหอ ${name}: เวลาล่าสุดไม่ตรง`);
+    }
   }
   const wantRole: Record<string, number> = {};
   for (const u of plan.users) wantRole[u.role] = (wantRole[u.role] ?? 0) + 1;
@@ -223,7 +231,7 @@ function checkSums(plan: Plan, d: DbData): Check {
   return { name: "sums", status: problems.length ? "fail" : "pass", summary: problems.length ? `ผลรวม/จำนวนไม่ตรง ${problems.length} รายการ` : "ผลรวม % ทุกชนิด จำนวน comment เหตุการณ์ ประวัติต่อหอ (จำนวน+เวลาล่าสุด) และจำนวนผู้ใช้ตรงกัน", problems };
 }
 
-function checkFields(plan: Plan, d: DbData): Check {
+function checkFields(plan: Plan, d: DbData, seed: boolean): Check {
   const problems: string[] = [];
   const extra = { n: 0 };
   const diffs = (label: string, row: number | string, cols: { name: string; col?: Col }[], expected: Row, actual: Row | undefined) => {
@@ -244,6 +252,16 @@ function checkFields(plan: Plan, d: DbData): Check {
   const userCols = ["username", "full_name", "role", "role_raw", "company", "active", "password_state", "legacy_sha256", "ward_key"].map((name) => ({ name }));
   for (const u of plan.users) diffs("Users", u.sheetRow, userCols, userExpected(u), dbUsers.get(u.username.trim().toLowerCase()));
   extras("users", new Set(plan.users.map((u) => u.username.trim().toLowerCase())), [...dbUsers.keys()]);
+
+  if (seed) {
+    // โหมด --sheets: ไม่มี Records/Logs ให้เทียบ — เทียบการผูกหอของช่าง (user_wards) แทน
+    const want = new Set(plan.userWards.map((x) => `${x.userKey}|${x.wardKey}`));
+    const missing = [...want].filter((k) => !d.userWards.has(k)).length;
+    const extraUw = [...d.userWards].filter((k) => !want.has(k)).length;
+    if (missing > 0) pushCapped(problems, `user_wards: ขาดการผูกหอที่ควรมี ${missing} รายการ`, extra);
+    if (extraUw > 0) pushCapped(problems, `user_wards: มีการผูกหอเกินในฐาน ${extraUw} รายการ (ไม่อยู่ในไฟล์ส่งออก)`, extra);
+    return finish("field_by_field", problems, extra.n, "ค่าทุกช่องของ Wards/Users และการผูกหอของช่าง (user_wards) ในฐานตรงกับที่แปลงจากไฟล์ส่งออก");
+  }
 
   const dbStatus = new Map(d.status.map((r) => [String(r.ward_key), r]));
   const statusCols = [{ name: "ward_key" }, ...named(STATUS_DB_COLS)];
@@ -321,7 +339,7 @@ function sampleOf(sheet: string, row: number, names: string[], expected: Row, ac
   });
   return { sheet, row, match: actual !== undefined && fields.every((f) => f.match), fields };
 }
-function buildSamples(plan: Plan, d: DbData, n: number, seed: number): { samples: Sample[]; check: Check } {
+function buildSamples(plan: Plan, d: DbData, n: number, seed: number, usersWardsOnly: boolean): { samples: Sample[]; check: Check } {
   const samples: Sample[] = [];
   const statusCol = (x: string) => STATUS_DB_COLS.find((c) => c.name === x);
   const auditCol = (x: string) => AUDIT_DB_COLS.find((c) => c.name === x);
@@ -336,6 +354,7 @@ function buildSamples(plan: Plan, d: DbData, n: number, seed: number): { samples
     samples.push(sampleOf("Users", u.sheetRow, ["role", "active", "ward", "password_state"], { role: u.role, active: u.active, ward: u.wardKey, password_state: u.legacySha256 === null ? "must_reset" : "legacy_sha256" }, db && { role: db.role, active: db.active, ward: db.ward_key, password_state: db.password_state }, () => undefined));
   }
   const dbStatus = new Map(d.status.map((r) => [String(r.ward_key), r]));
+  if (!usersWardsOnly) {
   const statusNames = ["ward", "updated_at", "reagent_pct", "wash_pct", "qc_pct", "reagent_expiry", "wash_expiry", "qc_expiry"];
   for (const s of pick(plan.status, n, seed + 2)) {
     const db = dbStatus.get(s.wardKey);
@@ -346,6 +365,7 @@ function buildSamples(plan: Plan, d: DbData, n: number, seed: number): { samples
   for (const a of pick(plan.audit, n, seed + 3)) {
     const db = dbAudit.get(String(a.values.id));
     samples.push(sampleOf("Logs", Number(a.values.sheet_row_number), auditNames, { ...a.values, ward: a.wardKey }, db && { ...db, ward: db.ward_key }, auditCol));
+  }
   }
   const bad = samples.filter((s) => !s.match);
   const check: Check = {
@@ -404,10 +424,12 @@ export async function runVerify(opts: VerifyOptions): Promise<VerifyReport> {
   const seed = opts.seed ?? 1;
   const n = opts.sampleSize ?? 20;
   const { plan } = preparePlan(opts);
+  const only = opts.sheets !== undefined; // โหมด --sheets Wards,Users
 
-  const data = await readOnly(opts.db, (tx) => readDb(tx, plan.batchId));
-  const { samples, check: sampling } = buildSamples(plan, data, n, seed);
-  const checks: Check[] = [checkBatch(plan, data), checkCounts(plan, data), checkImportReport(plan, opts.inputDir), checkSums(plan, data), checkFields(plan, data), sampling, checkFlags(plan, data), checkSecrets(plan, data)];
+  const data = await readOnly(opts.db, (tx) => readDb(tx, plan.batchId, only));
+  const { samples, check: sampling } = buildSamples(plan, data, n, seed, only);
+  const checks: Check[] = [checkBatch(plan, data), checkCounts(plan, data), checkImportReport(plan, opts.inputDir), checkSums(plan, data, only), checkFields(plan, data, only), sampling, checkFlags(plan, data), checkSecrets(plan, data)];
+  if (only) checks.push({ name: "records_logs", status: "skipped", summary: "โหมด --sheets Wards,Users: ไม่ได้ตรวจ Records/Logs (ไม่ได้นำเข้า) — ไม่ใช่ผ่าน", problems: [] });
 
   if (opts.rehearsal && opts.appDb) {
     const probe = await probeAppRole(opts.appDb);
@@ -459,10 +481,11 @@ async function main(argv: string[]): Promise<number> {
       appDb = await connectFromEnv(process.env, { envName: "VERIFY_APP_DATABASE_URL" });
       dbs.push(appDb);
     }
+    const sheets = parseSheetsOption(arg("--sheets")) ?? undefined;
     const seed = arg("--seed") !== undefined ? Number(arg("--seed")) : undefined;
     const sample = arg("--sample") !== undefined ? Number(arg("--sample")) : undefined;
     if ((seed !== undefined && !Number.isInteger(seed)) || (sample !== undefined && !(Number.isInteger(sample) && sample > 0))) throw new ImportStop("bad_argument", "--seed และ --sample ต้องเป็นจำนวนเต็ม (--sample ต้องมากกว่า 0)");
-    const report = await runVerify({ inputDir, db, appDb, rehearsal, seed, sampleSize: sample, codePath: arg("--code"), reportPath: arg("--report") ?? path.join(inputDir, "verify-report.json") });
+    const report = await runVerify({ inputDir, db, appDb, rehearsal, sheets, seed, sampleSize: sample, codePath: arg("--code"), reportPath: arg("--report") ?? path.join(inputDir, "verify-report.json") });
     process.stdout.write(renderVerifyText(report));
     return report.status === "pass" ? 0 : 1;
   } catch (e) {

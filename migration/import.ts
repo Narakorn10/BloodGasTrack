@@ -6,6 +6,9 @@
 //   เขียนจริง (เจ้าของใส่ connection string ใน environment เอง ห้ามใส่ใน repo/แชท/ล็อก):
 //     node --env-file=migration/.env.local migration/import.ts --input migration/exports/<โฟลเดอร์ส่งออก> --apply
 //   ตัวเลือก: --report <ไฟล์.json> (ค่าเริ่มต้น <โฟลเดอร์ส่งออก>/import-report.json) · --code <ไฟล์ Code.js> (ค่าเริ่มต้น Code.js ที่ root ของ repo)
+//   โหมดผู้ใช้และหอเท่านั้น (ไม่นำเข้าประวัติ): เพิ่ม --sheets Wards,Users — อ่านเฉพาะ wards.json/users.json (ไม่เปิด records.json/logs.json แม้มีอยู่)
+//     ไม่เขียน reagent_status/audit_log · หอของผู้ใช้ต้องตรงกับแท็บ Wards (ไม่ตรง = หยุด ไม่สร้างหอเพิ่ม) · admin ไม่ผูกหอ (เห็นทุกหอ)
+//     role user = ward · ช่าง (technician) ผูกหลายหอได้ ช่อง Ward แยกด้วย , ; / หรือขึ้นบรรทัดใหม่ → ตาราง user_wards (ต้องรัน migration 0002 ก่อน)
 //
 // หยุดทันที (ก่อนแตะฐาน) ถ้า: เวลาเครื่องหรือเวลาประจำชีตไม่ใช่ Asia/Bangkok · ไฟล์ส่งออกไม่ครบ/เสีย · พบคอลัมน์ Password ในไฟล์ใด ๆ
 //   · หัวคอลัมน์หลักของ Records/Logs ขาด · ตารางปลายทางมีข้อมูลอยู่แล้วโดยไม่ใช่การนำเข้านี้
@@ -16,17 +19,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { buildPlan, headersWithPassword, invalidLegacySha256Cells, legacyColumnIndex, loadSheetCode, missingRequiredHeaders, passwordLikeCells, REQUIRED_TZ, SHEET_NAMES } from "./lib/convert.ts";
+import { buildPlan, fileOf, headersWithPassword, ImportStop, invalidLegacySha256Cells, legacyColumnIndex, loadSheetCode, missingRequiredHeaders, parseSheetsOption, passwordLikeCells, REQUIRED_TZ, SHEET_NAMES } from "./lib/convert.ts";
 import type { ExportFile, ExportSet, Manifest, Plan, Report, SheetCode, SheetName } from "./lib/convert.ts";
 
-export class ImportStop extends Error {
-  code: string;
-  constructor(code: string, message: string) {
-    super(message);
-    this.name = "ImportStop";
-    this.code = code;
-  }
-}
+export { ImportStop };
 
 export interface Queryable { query(sql: string, params?: unknown[]): Promise<{ rows: Record<string, unknown>[] }> }
 export interface DbRunner extends Queryable {
@@ -40,6 +36,7 @@ export interface ImportOptions {
   codePath?: string;
   machineTimeZone?: string;
   reportPath?: string;
+  sheets?: readonly SheetName[]; // โหมด --sheets (ดูหัวไฟล์) · ไม่ใส่ = ทั้ง 4 ชีตเหมือนเดิม
   gitBinary?: string; // ค่าเริ่มต้น git (ใช้ตรวจว่าไฟล์รายงานถูก .gitignore กันไว้) — ให้เทสต์ใส่ค่าอื่นได้
 }
 export interface ImportResult { status: "dry-run" | "imported" | "already_imported"; report: Report }
@@ -53,16 +50,17 @@ function readJson(file: string, what: string): unknown {
   }
 }
 
-function readExport(dir: string): ExportSet {
+function readExport(dir: string, scope: readonly SheetName[]): ExportSet {
   const manifest = readJson(path.join(dir, "manifest.json"), "manifest.json") as Manifest;
   if (!manifest || typeof manifest.exportedAt !== "string" || !Array.isArray(manifest.missingSheets)) {
     throw new ImportStop("bad_export_file", "manifest.json มีรูปแบบไม่ถูกต้อง");
   }
-  if (manifest.missingSheets.length > 0) {
-    throw new ImportStop("missing_sheets", `ไฟล์ส่งออกไม่มีชีต: ${manifest.missingSheets.join(", ")} (ต้องมีครบ ${SHEET_NAMES.join(", ")})`);
+  const missing = manifest.missingSheets.filter((s) => (scope as readonly string[]).includes(s));
+  if (missing.length > 0) {
+    throw new ImportStop("missing_sheets", `ไฟล์ส่งออกไม่มีชีต: ${missing.join(", ")} (ต้องมีครบ ${scope.join(", ")})`);
   }
-  const files = {} as Record<SheetName, ExportFile>;
-  for (const name of SHEET_NAMES) {
+  const files: Partial<Record<SheetName, ExportFile>> = {};
+  for (const name of scope) {
     const f = readJson(path.join(dir, `${name.toLowerCase()}.json`), `${name.toLowerCase()}.json`) as ExportFile;
     const d = f?.data;
     const ok = d && Array.isArray(d.headers) && Array.isArray(d.values) && Array.isArray(d.formulas) && Array.isArray(d.valueTypes) && typeof d.rowCount === "number"
@@ -73,35 +71,35 @@ function readExport(dir: string): ExportSet {
   return { manifest, files };
 }
 
-function preflight(set: ExportSet, machineTz: string): void {
+function preflight(set: ExportSet, machineTz: string, scope: readonly SheetName[]): void {
   if (machineTz !== REQUIRED_TZ) {
     throw new ImportStop("machine_timezone", `เวลาของเครื่องนี้คือ ${machineTz} ต้องเป็น ${REQUIRED_TZ} (ไม่เช่นนั้นวันหมดอายุจะเลื่อน 1 วัน) — ตั้งค่า TZ=${REQUIRED_TZ} แล้วรันใหม่`);
   }
-  const bad = [set.manifest.spreadsheetTimeZone, ...SHEET_NAMES.map((n) => set.files[n].spreadsheetTimeZone)].filter((tz) => tz !== REQUIRED_TZ);
+  const bad = [set.manifest.spreadsheetTimeZone, ...scope.map((n) => fileOf(set, n).spreadsheetTimeZone)].filter((tz) => tz !== REQUIRED_TZ);
   if (bad.length > 0) {
     throw new ImportStop("sheet_timezone", `เวลาประจำชีตในไฟล์ส่งออกไม่ใช่ ${REQUIRED_TZ} (พบ ${[...new Set(bad)].join(", ")}) — ตั้งเวลาของชีตเป็น ${REQUIRED_TZ} แล้วส่งออกใหม่`);
   }
-  if (SHEET_NAMES.some((n) => set.files[n].exportedAt !== set.manifest.exportedAt)) {
+  if (scope.some((n) => fileOf(set, n).exportedAt !== set.manifest.exportedAt)) {
     throw new ImportStop("bad_export_file", "ไฟล์ในโฟลเดอร์ส่งออกมาจากการส่งออกคนละครั้ง (เวลาส่งออกไม่ตรงกัน)");
   }
-  for (const n of SHEET_NAMES) {
-    const pw = headersWithPassword(set.files[n]);
+  for (const n of scope) {
+    const pw = headersWithPassword(fileOf(set, n));
     if (pw.length > 0) {
       throw new ImportStop("password_column_present", `พบคอลัมน์ที่ชื่อดูเป็นรหัสผ่าน (password/passwd/pwd/รหัสผ่าน ฯลฯ) ในไฟล์ส่งออกชีต ${n} (หัวคอลัมน์: ${pw.map((h) => JSON.stringify(h)).join(", ")}) — หยุดทันที ไม่นำเข้า ต้องส่งออกใหม่โดยไม่มีคอลัมน์นี้`);
     }
   }
   // คอลัมน์ legacySha256 (แฮช SHA-256 เดิม) ยอมเฉพาะชีต Users และต้องเป็นแฮชตัวพิมพ์เล็ก 64 ตัวหรือว่างเท่านั้น (บอกแค่ตำแหน่ง ไม่บอกค่า)
-  const misplaced = SHEET_NAMES.filter((n) => n !== "Users" && legacyColumnIndex(set.files[n]) >= 0);
+  const misplaced = scope.filter((n) => n !== "Users" && legacyColumnIndex(fileOf(set, n)) >= 0);
   if (misplaced.length > 0) {
     throw new ImportStop("legacy_sha256_misplaced", `พบคอลัมน์ legacySha256 ในชีต ${misplaced.join(", ")} — ใช้ได้เฉพาะชีต Users หยุดทันที ไม่นำเข้า ส่งออกใหม่ด้วยสคริปต์ล่าสุด`);
   }
-  const badLegacy = invalidLegacySha256Cells(set.files.Users);
+  const badLegacy = invalidLegacySha256Cells(fileOf(set, "Users"));
   if (badLegacy.length > 0) {
     const where = badLegacy.slice(0, 10).map((c) => `แถว ${c.row} คอลัมน์ ${c.column}`).join(", ");
     throw new ImportStop("legacy_sha256_invalid", `คอลัมน์ legacySha256 ของชีต Users มีค่าที่ไม่ใช่แฮช SHA-256 ตัวพิมพ์เล็ก 64 ตัว จำนวน ${badLegacy.length} เซลล์ (${where}${badLegacy.length > 10 ? " …" : ""}) — หยุดทันที ไม่นำเข้า ไม่แสดงค่า ส่งออกใหม่ด้วยสคริปต์ล่าสุด (ค่าที่ไม่ใช่แฮชจะไม่ถูกส่งออก)`);
   }
   // ชีต Users: ค่าที่มีรูปร่างเหมือนแฮช/รหัส (ฐานสิบหกยาวแบบแฮช, bcrypt, argon2, base64 ของแฮช ฯลฯ) ในคอลัมน์ใดก็ตาม → หยุด (บอกแค่ตำแหน่ง ไม่บอกค่า)
-  const cells = passwordLikeCells(set.files.Users);
+  const cells = passwordLikeCells(fileOf(set, "Users"));
   if (cells.length > 0) {
     const where = cells.slice(0, 10).map((c) => `แถว ${c.row} คอลัมน์ ${c.column}`).join(", ");
     throw new ImportStop("password_like_value", `พบค่าที่มีรูปร่างเหมือนแฮช/รหัสผ่านในชีต Users จำนวน ${cells.length} เซลล์ (${where}${cells.length > 10 ? " …" : ""}) — หยุดทันที ไม่นำเข้า ไม่แสดงค่า ตรวจไฟล์ส่งออกแล้วส่งออกใหม่โดยไม่มีคอลัมน์/ค่านี้`);
@@ -165,23 +163,26 @@ export const AUDIT_COLS: Col[] = [
   { name: "service_reagent_changed" }, { name: "service_wash_changed" }, { name: "service_qc_changed" },
 ];
 const TABLES = ["wards", "users", "reagent_status", "audit_log", "import_raw"] as const;
+// โหมด --sheets ต้องมีตาราง user_wards (migration 0002) ด้วย; โหมดเดิมไม่แตะตารางนี้
+const tablesOf = (seed: boolean): readonly string[] => (seed ? [...TABLES, "user_wards"] : TABLES);
 
-async function tableCounts(tx: Queryable): Promise<Record<string, number>> {
+async function tableCounts(tx: Queryable, tables: readonly string[]): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
-  for (const t of TABLES) out[t] = Number((await tx.query(`SELECT count(*)::int AS n FROM ${t}`)).rows[0].n);
+  for (const t of tables) out[t] = Number((await tx.query(`SELECT count(*)::int AS n FROM ${t}`)).rows[0].n);
   return out;
 }
 
-async function writePlan(db: DbRunner, plan: Plan): Promise<"imported" | "already_imported"> {
+async function writePlan(db: DbRunner, plan: Plan, seed: boolean): Promise<"imported" | "already_imported"> {
+  const tables = tablesOf(seed);
   return db.transaction(async (tx) => {
-    const have = await tableCounts(tx);
-    const want = { wards: plan.wards.length, users: plan.users.length, reagent_status: plan.status.length, audit_log: plan.audit.length, import_raw: plan.raw.length };
+    const have = await tableCounts(tx, tables);
+    const want: Record<string, number> = { wards: plan.wards.length, users: plan.users.length, reagent_status: plan.status.length, audit_log: plan.audit.length, import_raw: plan.raw.length, user_wards: plan.userWards.length };
     const sameBatch = Number((await tx.query("SELECT count(*)::int AS n FROM import_raw WHERE batch_id = $1", [plan.batchId])).rows[0].n);
     if (sameBatch > 0) {
-      if (TABLES.every((t) => have[t] === want[t])) return "already_imported"; // นำเข้าชุดนี้ไปแล้วครบ ไม่ทำซ้ำ
+      if (tables.every((t) => have[t] === want[t])) return "already_imported"; // นำเข้าชุดนี้ไปแล้วครบ ไม่ทำซ้ำ
       throw new ImportStop("target_not_empty", "ตารางปลายทางมีข้อมูลของการนำเข้าชุดนี้อยู่แต่จำนวนไม่ตรงกับไฟล์ — ไม่เขียนทับ ให้ย้อนกลับ (0001_init_rollback.sql) แล้วซ้อมใหม่บน branch ซ้อม");
     }
-    if (TABLES.some((t) => have[t] > 0)) {
+    if (tables.some((t) => have[t] > 0)) {
       throw new ImportStop("target_not_empty", "ตารางปลายทางมีข้อมูลอยู่แล้ว (ไม่ใช่จากการนำเข้านี้) — ไม่เขียนทับ ถ้าเป็น branch ซ้อมให้ย้อนกลับ (0001_init_rollback.sql) แล้วรัน 0001_init.sql ใหม่");
     }
 
@@ -194,6 +195,9 @@ async function writePlan(db: DbRunner, plan: Plan): Promise<"imported" | "alread
       "id, username_key",
     );
     const userId = new Map(userRows.map((r) => [String(r.username_key), Number(r.id)]));
+    if (plan.userWards.length > 0) {
+      await insertMany(tx, "user_wards", [{ name: "user_id" }, { name: "ward_id" }], plan.userWards.map((x) => [userId.get(x.userKey), wardId.get(x.wardKey)]));
+    }
     await insertMany(tx, "reagent_status", STATUS_COLS, plan.status.map((s) => [wardId.get(s.wardKey), ...STATUS_FIELDS.map((f) => s.values[f] ?? null)]));
     const auditFields = AUDIT_COLS.map((c) => c.name);
     await insertMany(tx, "audit_log", AUDIT_COLS, plan.audit.map((a) => auditFields.map((f) => (f === "ward_id" ? wardId.get(a.wardKey) : f === "actor_user_id" ? (a.actorKey === null ? null : userId.get(a.actorKey) ?? null) : a.values[f] ?? null))));
@@ -203,8 +207,8 @@ async function writePlan(db: DbRunner, plan: Plan): Promise<"imported" | "alread
       plan.raw.map((r) => [plan.batchId, r.sheet, r.rowNumber, JSON.stringify(r.raw), r.flags]),
     );
 
-    const after = await tableCounts(tx);
-    if (!TABLES.every((t) => after[t] === want[t])) throw new Error("ตรวจนับหลังเขียนไม่ตรงกับแผน (ย้อนทั้งหมด)");
+    const after = await tableCounts(tx, tables);
+    if (!tables.every((t) => after[t] === want[t])) throw new Error("ตรวจนับหลังเขียนไม่ตรงกับแผน (ย้อนทั้งหมด)");
     return "imported";
   });
 }
@@ -214,6 +218,7 @@ export function renderReportText(report: Report): string {
   const L: string[] = [];
   L.push(`รายงานการนำเข้า (${report.mode === "apply" ? "เขียนจริง" : "ซ้อมแห้ง ไม่ได้เขียนฐาน"}) ชุด ${report.batchId}`);
   L.push(`เวลา: เครื่อง ${report.timeZone.machine} · ชีต ${report.timeZone.sheet}`);
+  if (report.skippedSheets && report.skippedSheets.length > 0) L.push(`โหมด --sheets: ข้าม ${report.skippedSheets.join(", ")} (ไม่ได้อ่าน ไม่ได้นำเข้า)`);
   L.push("", "จำนวนแถวต่อชีต (แถวข้อมูล = นำเข้า + ปฏิเสธ):");
   for (const [name, s] of Object.entries(report.sheets)) {
     const why = Object.entries(s.rejectReasons).map(([k, n]) => `${k}=${n}`).join(", ");
@@ -241,10 +246,11 @@ export function renderReportText(report: Report): string {
 
 // ---------- ตัวหลัก ----------
 // อ่านไฟล์ส่งออก + ตรวจก่อนเริ่ม + สร้างแผน (ไม่แตะฐาน) — M4 (verify.ts) ใช้ฟังก์ชันนี้สร้างแผนเดียวกันมาเทียบกับฐาน
-export function preparePlan(opts: Pick<ImportOptions, "inputDir" | "codePath" | "machineTimeZone">): { set: ExportSet; code: SheetCode; plan: Plan; machineTz: string } {
+export function preparePlan(opts: Pick<ImportOptions, "inputDir" | "codePath" | "machineTimeZone" | "sheets">): { set: ExportSet; code: SheetCode; plan: Plan; machineTz: string } {
   const machineTz = opts.machineTimeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const set = readExport(opts.inputDir);
-  preflight(set, machineTz);
+  const scope = opts.sheets ?? SHEET_NAMES;
+  const set = readExport(opts.inputDir, scope);
+  preflight(set, machineTz, scope);
   const codePath = opts.codePath ?? fileURLToPath(new URL("../Code.js", import.meta.url));
   let source: string;
   try {
@@ -253,11 +259,11 @@ export function preparePlan(opts: Pick<ImportOptions, "inputDir" | "codePath" | 
     throw new ImportStop("code_not_found", `อ่าน Code.js ไม่ได้ (${path.basename(codePath)}) — ใช้ --code ชี้ไปที่ไฟล์`);
   }
   const code = loadSheetCode(source);
-  const missing = missingRequiredHeaders(set, code);
+  const missing = missingRequiredHeaders(set, code, scope);
   if (Object.keys(missing).length > 0) {
     throw new ImportStop("required_headers_missing", "หัวคอลัมน์ที่จำเป็นขาด: " + Object.entries(missing).map(([s, h]) => `${s} (${h.join(", ")})`).join("; "));
   }
-  return { set, code, plan: buildPlan(set, code, machineTz), machineTz };
+  return { set, code, plan: buildPlan(set, code, machineTz, opts.sheets), machineTz };
 }
 
 export async function runImport(opts: ImportOptions): Promise<ImportResult> {
@@ -271,7 +277,7 @@ export async function runImport(opts: ImportOptions): Promise<ImportResult> {
   if (apply) {
     if (!opts.db) throw new ImportStop("connection_env_missing", "เขียนจริงต้องมีการเชื่อมต่อฐานข้อมูล (ตั้ง MIGRATION_DATABASE_URL ใน environment)");
     plan.report.mode = "apply";
-    status = await writePlan(opts.db, plan);
+    status = await writePlan(opts.db, plan, opts.sheets !== undefined);
   }
   if (opts.reportPath) {
     writeFileSync(opts.reportPath, JSON.stringify(plan.report, null, 2));
@@ -367,8 +373,9 @@ async function main(argv: string[]): Promise<number> {
   const apply = argv.includes("--apply");
   let db: DbRunner | undefined;
   try {
+    const sheets = parseSheetsOption(arg("--sheets")) ?? undefined;
     if (apply) db = await connectFromEnv();
-    const result = await runImport({ inputDir, apply, db, codePath: arg("--code"), reportPath: arg("--report") ?? path.join(inputDir, "import-report.json") });
+    const result = await runImport({ inputDir, apply, db, sheets, codePath: arg("--code"), reportPath: arg("--report") ?? path.join(inputDir, "import-report.json") });
     process.stdout.write(renderReportText(result.report));
     console.log(result.status === "dry-run" ? "ซ้อมแห้งเสร็จ: ยังไม่ได้เขียนฐานข้อมูล (เพิ่ม --apply เมื่อพร้อม)" : result.status === "already_imported" ? "ชุดนี้นำเข้าไปแล้ว ไม่ทำซ้ำ" : "นำเข้าเสร็จ");
     return 0;
