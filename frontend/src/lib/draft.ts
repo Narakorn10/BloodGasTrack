@@ -1,6 +1,7 @@
 // ร่างข้อมูลที่ผู้ใช้กำลังกรอก แยกจากหน้าจอ: ระยะ 2 ให้ OCR เติมค่าลงร่างเดียวกัน (applyReadings)
 // แล้วผ่านหน้ายืนยันเดียวกัน; ทุกช่องบอกที่มาของค่า (manual / previous / ocr)
 import type { BloodGasRecord } from "./types";
+import { bangkokDay } from "./format";
 import { DRAFT_PREFIX, getSession } from "./session";
 
 export type FieldSource = "manual" | "previous" | "ocr";
@@ -122,11 +123,6 @@ export function validateDraft(d: RecordDraft): Partial<Record<ReadingKey, string
     }
   }
   return errors;
-}
-
-/** วันที่ตามเวลาไทย (yyyy-mm-dd) */
-export function bangkokDay(now: Date): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
 
 /** คำเตือนที่ไม่บล็อกการบันทึก (วันหมดอายุที่ผ่านไปแล้ว) */
