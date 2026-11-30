@@ -6,12 +6,13 @@ import { getWardsForUser } from "./actions/wards";
 import { getLastRecordForUser, getWardDataBatchForUser, saveRecordForUser } from "./actions/records";
 import { getLogsForUser } from "./actions/logs";
 import { saveServiceReportForUser } from "./actions/service";
+import { logoutSession } from "./actions/logout";
 
 type Result = Record<string, unknown>;
 type Handler = (db: Db, user: SessionUser, body: Record<string, unknown>) => Promise<Result>;
 
-// action ที่ต้องล็อกอิน (รายการเดียวกับ authActions ใน Code.js:362)
-const AUTH_ACTIONS = new Set(["saveRecord", "saveServiceReport", "getLogs", "getLastRecord", "getWardDataBatch", "getWards"]);
+// action ที่ต้องล็อกอิน (authActions ใน Code.js:362 + logout ที่ระบบใหม่เพิ่ม)
+const AUTH_ACTIONS = new Set(["saveRecord", "saveServiceReport", "getLogs", "getLastRecord", "getWardDataBatch", "getWards", "logout"]);
 
 // handler ของแต่ละ action — เติมทีละงาน
 const handlers: Record<string, Handler> = {
@@ -21,6 +22,7 @@ const handlers: Record<string, Handler> = {
   getLogs: (db, user, body) => getLogsForUser(db, user, body),
   saveRecord: (db, user, body) => saveRecordForUser(db, user, body.data),
   saveServiceReport: (db, user, body) => saveServiceReportForUser(db, user, body.data),
+  logout: (db, _user, body) => logoutSession(db, body.sessionToken),
 };
 
 const fail = (message: string): Result => ({ success: false, message });
