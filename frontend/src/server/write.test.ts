@@ -229,3 +229,165 @@ describe("ช่างดูแลหลายหอ (งาน 2.4): saveServic
     expect(await dispatch(db, { action: "saveServiceReport", data: { ward: "ICU", serviceWork: "PM" }, sessionToken: token })).toEqual({ success: false, message: "Forbidden ward" });
   });
 });
+
+// ---------- งาน 2.2: requestId กันบันทึกซ้ำ ----------
+const RID = "123e4567-e89b-42d3-a456-426614174000";
+const RID2 = "223e4567-e89b-42d3-a456-426614174000";
+const spyDb = (inner: Db, log: string[]): Db => ({
+  query: (sql, params) => { log.push(sql); return inner.query(sql, params); },
+  transaction: (fn) => inner.transaction((tx) => fn({ query: (sql, params) => { log.push(sql); return tx.query(sql, params); } })),
+});
+const auditIds = async () => (await db.query("SELECT id FROM audit_log ORDER BY id")).rows.map((r) => String(r.id));
+
+describe("saveRecord: requestId (UUID) กันบันทึกซ้ำ", () => {
+  it("ส่ง requestId เดิม 2 ครั้ง -> audit_log แถวเดียว; ครั้งที่สองตอบ success:true พร้อม logId เดิม และไม่แตะสถานะ", async () => {
+    const first = (await saveRecordForUser(db, nurse, { ward: "ICU", reagent: 90, requestId: RID })) as { success: boolean; logId: string };
+    const stamp = (await db.query("SELECT updated_at FROM reagent_status")).rows[0].updated_at;
+    const second = (await saveRecordForUser(db, nurse, { ward: "ICU", reagent: 90, requestId: RID })) as { success: boolean; message: string; logId: string };
+    expect(first).toMatchObject({ success: true, message: "บันทึกสำเร็จ", logId: RID });
+    expect(second).toEqual({ success: true, message: "บันทึกสำเร็จ", logId: first.logId });
+    expect(await auditIds()).toEqual([RID]);
+    expect((await db.query("SELECT updated_at FROM reagent_status")).rows[0].updated_at).toEqual(stamp);
+  });
+
+  it("requestId เดิมแต่ค่าในคำขอต่างกัน = คำขอเดิม (ไม่เขียนซ้ำ ไม่เขียนทับ)", async () => {
+    await saveRecordForUser(db, nurse, { ward: "ICU", reagent: 90, requestId: RID });
+    await saveRecordForUser(db, nurse, { ward: "ICU", reagent: 10, requestId: RID });
+    expect(await rec()).toMatchObject({ reagent: 90 });
+    expect(await count("audit_log")).toBe(1);
+  });
+
+  it("requestId ต่างกัน -> บันทึกทั้งสองครั้ง", async () => {
+    await saveRecordForUser(db, nurse, { ward: "ICU", reagent: 90, requestId: RID });
+    await saveRecordForUser(db, nurse, { ward: "ICU", reagent: 80, requestId: RID2 });
+    expect(await auditIds()).toEqual([RID, RID2]);
+    expect(await rec()).toMatchObject({ reagent: 80 });
+  });
+
+  it("ไม่ส่ง requestId (หรือ null) -> ทำงานเหมือนเดิม: ทุกครั้งสร้างแถวใหม่ id สุ่ม", async () => {
+    const a = (await saveRecordForUser(db, nurse, { ward: "ICU", reagent: 90 })) as { logId: string };
+    const b = (await saveRecordForUser(db, nurse, { ward: "ICU", reagent: 90, requestId: null })) as { logId: string };
+    expect(a.logId).not.toBe(b.logId);
+    expect(a.logId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(await count("audit_log")).toBe(2);
+  });
+
+  it("requestId ที่ไม่ใช่ UUID -> Invalid requestId และไม่เขียนอะไร", async () => {
+    for (const bad of ["", "abc", "123e4567-e89b-42d3-a456-42661417400", "123e4567-e89b-42d3-a456-42661417400g", `${RID} `, 123, true, {}, [RID]]) {
+      await expect(saveRecordForUser(db, nurse, { ward: "ICU", reagent: 1, requestId: bad }), JSON.stringify(bad)).rejects.toThrow("Invalid requestId");
+    }
+    expect(await count("audit_log")).toBe(0);
+    expect(await count("reagent_status")).toBe(0);
+    expect(await dispatch(db, { action: "saveRecord", data: { ward: "ICU", reagent: 1, requestId: "x" }, sessionToken: "none" })).toEqual({ success: false, message: "Unauthorized" });
+  });
+
+  it("ตัวพิมพ์ใหญ่/เล็กของ UUID ถือเป็นค่าเดียวกัน และ id ที่เก็บเป็นตัวพิมพ์เล็ก", async () => {
+    await saveRecordForUser(db, nurse, { ward: "ICU", reagent: 90, requestId: RID.toUpperCase() });
+    const again = (await saveRecordForUser(db, nurse, { ward: "ICU", reagent: 90, requestId: RID })) as { logId: string };
+    expect(again.logId).toBe(RID);
+    expect(await auditIds()).toEqual([RID]);
+  });
+
+  it("ส่ง requestId เดียวกันพร้อมกัน 2 คำขอ -> แถวเดียว ตอบสำเร็จทั้งคู่ด้วย logId เดียวกัน", async () => {
+    const [a, b] = (await Promise.all([
+      saveRecordForUser(db, nurse, { ward: "ICU", reagent: 90, requestId: RID }),
+      saveRecordForUser(db, nurse, { ward: "ICU", reagent: 90, requestId: RID }),
+    ])) as Array<{ success: boolean; logId: string }>;
+    expect([a.success, b.success]).toEqual([true, true]);
+    expect(a.logId).toBe(b.logId);
+    expect(await auditIds()).toEqual([RID]);
+  });
+
+  it("requestId ที่ตรงกับประวัติของหอ/ผู้ใช้อื่น -> Invalid requestId ไม่ถูกกลืนเป็น 'บันทึกซ้ำ' เงียบ ๆ", async () => {
+    await saveRecordForUser(db, nurse, { ward: "ICU", reagent: 90, requestId: RID });
+    await expect(saveRecordForUser(db, admin, { ward: "WardB", reagent: 5, requestId: RID })).rejects.toThrow("Invalid requestId");
+    await expect(saveRecordForUser(db, { ...nurse, id: nurse.id + 1000 }, { ward: "ICU", reagent: 5, requestId: RID })).rejects.toThrow("Invalid requestId");
+    expect(await auditIds()).toEqual([RID]);
+    expect(await rec("WardB")).toBeNull();
+  });
+
+  it("ตรวจซ้ำอยู่ใน transaction หลังได้ advisory lock ของหอ และก่อนเขียนใด ๆ (ไม่พึ่งการจับ unique violation)", async () => {
+    const log: string[] = [];
+    const spied = spyDb(db, log);
+    await saveRecordForUser(spied, nurse, { ward: "ICU", reagent: 90, requestId: RID });
+    const at = (needle: string) => log.findIndex((s) => s.includes(needle));
+    expect(at("BEGIN")).toBe(-1); // transaction เปิดโดย db.transaction (ไม่ใช่คำสั่งที่ spy เห็น)
+    const lock = at("pg_advisory_xact_lock");
+    const check = at("FROM audit_log WHERE id");
+    expect(lock).toBeGreaterThanOrEqual(0);
+    expect(check).toBeGreaterThan(lock);
+    expect(at("INSERT INTO reagent_status")).toBeGreaterThan(check);
+    expect(at("INSERT INTO audit_log")).toBeGreaterThan(check);
+    // รอบที่สอง: ตรวจเจอ -> ไม่มีคำสั่งเขียนเลย
+    log.length = 0;
+    await saveRecordForUser(spied, nurse, { ward: "ICU", reagent: 90, requestId: RID });
+    expect(log.filter((s) => /^\s*(INSERT|UPDATE|DELETE)/i.test(s))).toEqual([]);
+    expect(log.some((s) => s.includes("pg_advisory_xact_lock"))).toBe(true);
+  });
+
+  it("ผ่าน /api/rpc: ส่ง saveRecord ซ้ำด้วย requestId เดิม (เน็ตช้าแล้วกดซ้ำ) ได้ log แถวเดียว", async () => {
+    await seedUser(db, { username: "nurse2", password: "pw-n2", ward: icu });
+    const t = ((await dispatch(db, { action: "login", username: "nurse2", password: "pw-n2" })) as { sessionToken: string }).sessionToken;
+    const body = { action: "saveRecord", data: { ward: "ICU", reagent: 77, requestId: RID }, sessionToken: t };
+    const r1 = (await dispatch(db, body)) as { success: boolean; logId: string };
+    const r2 = (await dispatch(db, body)) as { success: boolean; logId: string };
+    expect(r1.success && r2.success).toBe(true);
+    expect(r2.logId).toBe(r1.logId);
+    expect(await count("audit_log")).toBe(1);
+    expect(await dispatch(db, { ...body, data: { ward: "ICU", reagent: 1, requestId: "nope" } })).toEqual({ success: false, message: "Invalid requestId" });
+  });
+});
+
+describe("saveServiceReport: requestId (UUID) กันบันทึกซ้ำ + ล็อกต่อหอ", () => {
+  const report = (extra: Record<string, unknown> = {}) => ({ ward: "ICU", serviceWork: "PM", ...extra });
+
+  it("ส่ง requestId เดิม 2 ครั้ง -> แถวเดียว ครั้งที่สองตอบ success:true พร้อม logId เดิม", async () => {
+    const first = (await saveServiceReportForUser(db, tech, report({ requestId: RID }))) as { logId: string };
+    const second = (await saveServiceReportForUser(db, tech, report({ requestId: RID }))) as Record<string, unknown>;
+    expect(first.logId).toBe(RID);
+    expect(second).toEqual({ success: true, message: "บันทึกรายงานงานช่างสำเร็จ", logId: RID });
+    expect(await auditIds()).toEqual([RID]);
+  });
+
+  it("ไม่ส่ง requestId -> ทำงานเหมือนเดิม (สองครั้ง = สองแถว); requestId ไม่ใช่ UUID -> Invalid requestId ไม่เขียน", async () => {
+    await saveServiceReportForUser(db, tech, report());
+    await saveServiceReportForUser(db, tech, report());
+    expect(await count("audit_log")).toBe(2);
+    for (const bad of ["", "abc", 5, {}]) {
+      await expect(saveServiceReportForUser(db, tech, report({ requestId: bad })), JSON.stringify(bad)).rejects.toThrow("Invalid requestId");
+    }
+    expect(await count("audit_log")).toBe(2);
+  });
+
+  it("ส่ง requestId เดียวกันพร้อมกัน 2 คำขอ -> แถวเดียว", async () => {
+    const [a, b] = (await Promise.all([saveServiceReportForUser(db, tech, report({ requestId: RID })), saveServiceReportForUser(db, tech, report({ requestId: RID }))])) as Array<{ logId: string }>;
+    expect(a.logId).toBe(b.logId);
+    expect(await auditIds()).toEqual([RID]);
+  });
+
+  it("requestId ของผู้ใช้/หออื่น -> Invalid requestId", async () => {
+    await saveRecordForUser(db, nurse, { ward: "ICU", reagent: 1, requestId: RID });
+    await expect(saveServiceReportForUser(db, tech, report({ requestId: RID }))).rejects.toThrow("Invalid requestId");
+    expect(await auditIds()).toEqual([RID]);
+  });
+
+  it("มี advisory lock ต่อหอ (ชุดเดียวกับ saveRecord) ก่อนตรวจซ้ำ และก่อนเขียน", async () => {
+    const log: string[] = [];
+    await saveServiceReportForUser(spyDb(db, log), tech, report({ requestId: RID }));
+    const at = (needle: string) => log.findIndex((s) => s.includes(needle));
+    const lock = at("pg_advisory_xact_lock(1001");
+    expect(lock).toBeGreaterThanOrEqual(0);
+    expect(at("FROM audit_log WHERE id")).toBeGreaterThan(lock);
+    expect(at("INSERT INTO audit_log")).toBeGreaterThan(at("FROM audit_log WHERE id"));
+    log.length = 0;
+    await saveServiceReportForUser(spyDb(db, log), tech, report({ requestId: RID }));
+    expect(log.filter((s) => /^\s*(INSERT|UPDATE|DELETE)/i.test(s))).toEqual([]);
+  });
+
+  it("ไม่ส่ง requestId ก็ยังล็อกต่อหอ (เขียนแถวประวัติของหอเดียวกันทีละคำขอ)", async () => {
+    const log: string[] = [];
+    await saveServiceReportForUser(spyDb(db, log), tech, report());
+    expect(log.findIndex((s) => s.includes("pg_advisory_xact_lock(1001"))).toBeGreaterThanOrEqual(0);
+    expect(log.some((s) => s.includes("FROM audit_log WHERE id"))).toBe(false);
+  });
+});

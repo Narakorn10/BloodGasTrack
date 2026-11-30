@@ -1,7 +1,7 @@
 import type { Db } from "../db";
 import type { SessionUser } from "../auth";
 import { assertWardAccess, isTechnician } from "../access";
-import { insertAuditRow } from "../audit";
+import { findDuplicateRequest, insertAuditRow, parseRequestId } from "../audit";
 import { RpcError } from "../errors";
 import { emptySnapshot } from "../snapshot";
 import { findWard } from "./wards";
@@ -17,6 +17,7 @@ export async function saveServiceReportForUser(db: Db, user: SessionUser, rawDat
   if (!work) throw new RpcError("Service work is required");
   const ward = await findWard(db, wardName);
   if (!ward) throw new RpcError("Forbidden ward");
+  const requestId = parseRequestId(data.requestId);
 
   const name = user.fullName || user.username;
   const snapshot = {
@@ -35,11 +36,17 @@ export async function saveServiceReportForUser(db: Db, user: SessionUser, rawDat
   const changes: Array<{ field: string; before: unknown; after: unknown }> = fields.map((field) => ({ field, before: "", after: snapshot[field] }));
   if (snapshot.comment) changes.push({ field: "comment", before: "", after: snapshot.comment });
 
-  const logId = await db.transaction((tx) =>
-    insertAuditRow(tx, {
-      wardId: ward.id, occurredAt: new Date().toISOString(), user, snapshot, changes,
+  const logId = await db.transaction(async (tx) => {
+    // ล็อกต่อหอชุดเดียวกับ saveRecord: ตรวจ requestId ซ้ำและเขียนแถวประวัติของหอเดียวกันทีละคำขอ
+    await tx.query("SELECT pg_advisory_xact_lock(1001, $1::int)", [ward.id]);
+    if (requestId) {
+      const existing = await findDuplicateRequest(tx, requestId, ward.id, user);
+      if (existing) return existing;
+    }
+    return insertAuditRow(tx, {
+      wardId: ward.id, occurredAt: new Date().toISOString(), user, snapshot, changes, id: requestId ?? undefined,
       eventTypes: snapshot.comment ? ["service_visit", "comment"] : ["service_visit"],
-    }),
-  );
+    });
+  });
   return { success: true, message: "บันทึกรายงานงานช่างสำเร็จ", logId };
 }
