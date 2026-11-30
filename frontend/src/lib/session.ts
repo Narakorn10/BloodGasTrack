@@ -21,7 +21,7 @@ const LEGACY_KEYS = ["cred", "user", "sessionToken"];
 
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
 
-function parseSession(raw: string | null): Session | null {
+export function parseSession(raw: string | null): Session | null {
   if (!raw) return null;
   try {
     const v: unknown = JSON.parse(raw);

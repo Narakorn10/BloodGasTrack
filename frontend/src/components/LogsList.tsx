@@ -462,7 +462,7 @@ export function LogsList({ ward, refreshKey = 0 }: { ward: string; refreshKey?: 
       const response = await api.post(
         "getLogs",
         createQuery(ward, datePreset, eventType, onlyWithComment, deferredQuery),
-      ) as LogsResponse;
+      ) as unknown as LogsResponse;
       if (version !== requestVersion.current) return;
       if (!response.success) {
         setLogs([]);
@@ -491,7 +491,7 @@ export function LogsList({ ward, refreshKey = 0 }: { ward: string; refreshKey?: 
       const response = await api.post(
         "getLogs",
         createQuery(ward, datePreset, eventType, onlyWithComment, deferredQuery, nextCursor),
-      ) as LogsResponse;
+      ) as unknown as LogsResponse;
       if (!response.success) throw new Error(response.message);
       setLogs((current) => [
         ...current,
@@ -517,7 +517,7 @@ export function LogsList({ ward, refreshKey = 0 }: { ward: string; refreshKey?: 
         const response = await api.post(
           "getLogs",
           createQuery(ward, datePreset, eventType, onlyWithComment, deferredQuery, cursor, 50),
-        ) as LogsResponse;
+        ) as unknown as LogsResponse;
         if (!response.success) throw new Error(response.message);
         allLogs.push(...(response.logs || []).map((log, index) => normalizeLog(log, allLogs.length + index)));
         cursor = response.nextCursor || undefined;
