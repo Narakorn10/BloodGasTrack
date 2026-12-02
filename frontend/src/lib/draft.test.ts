@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BloodGasRecord } from "./types";
 import { DRAFT_PREFIX, setSession } from "./session";
 import {
-  applyReadings, diffDraft, draftFromLastRecord, draftToSavePayload, loadDraftLocally, parsePercent,
+  applyReadings, diffDraft, editDraft, markDraftSent, draftFromLastRecord, draftToSavePayload, loadDraftLocally, parsePercent,
   saveDraftLocally, setDraftField, validateDraft, warnDraft, DRAFT_TTL_MS,
 } from "./draft";
 
@@ -90,11 +90,10 @@ describe("validateDraft", () => {
   it('"105" → ต้องอยู่ระหว่าง 0–100', () => expect(validateDraft(withReagent("105")).reagent).toBe("ต้องอยู่ระหว่าง 0–100"));
   it("พิมพ์ไม่ใช่ตัวเลข → ข้อความไทยใต้ช่องนั้น", () => expect(validateDraft(withReagent("abc")).reagent).toBe("กรุณาใส่ตัวเลข เช่น 85"));
   it('"" ไม่ผิด (= ใช้ค่าเดิม)', () => expect(validateDraft(withReagent(""))).toEqual({}));
-  it("ค่า 0 < n ≤ 1 ถูกบล็อก เพราะเซิร์ฟเวอร์ตีความเป็นสัดส่วน ×100 (1 → 100)", () => {
-    expect(validateDraft(withReagent("1")).reagent).toMatch(/^ค่า 0–1/);
-    expect(validateDraft(withReagent("0.5")).reagent).toMatch(/^ค่า 0–1/);
-    expect(validateDraft(withReagent("0"))).toEqual({});
-    expect(validateDraft(withReagent("2"))).toEqual({});
+  it("ค่า 0 < n ≤ 1 ใช้ได้ เป็นเปอร์เซ็นต์ตรง ๆ (เซิร์ฟเวอร์ไม่คูณ 100)", () => {
+    for (const v of ["1", "0.5", "0,5", "0", "2"]) expect(validateDraft(withReagent(v))).toEqual({});
+    expect(draftToSavePayload(withReagent("0,5")).reagent).toBe(0.5);
+    expect(draftToSavePayload(withReagent("1")).reagent).toBe(1);
   });
   it("วันที่ไม่ใช่วันจริง → ข้อผิด; รูปแบบ yyyy-mm-dd เท่านั้น", () => {
     const d = setDraftField(draftFromLastRecord(WARD, last), "washExpiry", "2027-02-30");
@@ -188,5 +187,43 @@ describe("ร่างในเครื่อง", () => {
     saveDraftLocally(draftFromLastRecord(WARD, last));
     expect(Object.keys(localStorage)).toEqual([]);
     expect(loadDraftLocally(WARD)).toBeNull();
+  });
+});
+
+describe("requestId หมุนเมื่อแก้ค่าหลังเคยส่งแล้ว (กันค่าที่แก้หายเงียบหลังบันทึกล้มแบบกำกวม)", () => {
+  const fresh = () => draftFromLastRecord(WARD, last);
+  it("markDraftSent เก็บ requestId เดิม และทำเครื่องหมายว่าเคยส่ง", () => {
+    const d = fresh();
+    expect(markDraftSent(d)).toMatchObject({ requestId: d.requestId, sent: true });
+    expect(markDraftSent(markDraftSent(d)).requestId).toBe(d.requestId);
+  });
+  it("แก้ค่าก่อนส่งครั้งแรก requestId ไม่เปลี่ยน", () => {
+    const d = fresh();
+    expect(setDraftField(d, "reagent", "70").requestId).toBe(d.requestId);
+    expect(editDraft(d, { comment: "x" }).requestId).toBe(d.requestId);
+  });
+  it("แก้ช่องตัวเลข/วันที่/Lot หลังเคยส่ง → requestId ใหม่ และล้างเครื่องหมายส่งแล้ว", () => {
+    const sent = markDraftSent(fresh());
+    const edited = setDraftField(sent, "reagent", "70");
+    expect(edited.requestId).not.toBe(sent.requestId);
+    expect(edited.sent).toBeFalsy();
+    expect(setDraftField(edited, "wash", "10").requestId).toBe(edited.requestId);
+  });
+  it("แก้ธง/หมายเหตุ/Waste ผ่าน editDraft หลังเคยส่ง → หมุนเช่นกัน", () => {
+    const sent = markDraftSent(fresh());
+    expect(editDraft(sent, { comment: "แก้" }).requestId).not.toBe(sent.requestId);
+    expect(editDraft(sent, { reagentPackChanged: true }).requestId).not.toBe(sent.requestId);
+    expect(editDraft(sent, { comment: "แก้" }).comment).toBe("แก้");
+  });
+  it("applyReadings (OCR) หลังเคยส่ง → หมุนเช่นกัน", () => {
+    const sent = markDraftSent(fresh());
+    expect(applyReadings(sent, { reagent: 72 }, "ocr").requestId).not.toBe(sent.requestId);
+  });
+  it("เครื่องหมายส่งแล้วอยู่รอดการเก็บ/กู้ร่างในเครื่อง (รีเฟรชหน้าแล้วแก้ ก็ยังหมุน)", () => {
+    const sent = markDraftSent(fresh());
+    saveDraftLocally(sent);
+    const loaded = loadDraftLocally(WARD)!;
+    expect(loaded.sent).toBe(true);
+    expect(setDraftField(loaded, "reagent", "70").requestId).not.toBe(sent.requestId);
   });
 });

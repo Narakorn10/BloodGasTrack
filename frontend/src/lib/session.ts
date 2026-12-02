@@ -7,6 +7,8 @@ export interface SessionUser {
   company: string;
   /** ชื่อหอที่เข้าถึงได้ (admin = ทุกหอ) มาจาก action getWards */
   wards: string[];
+  /** true = ล็อกอินด้วยรหัสชั่วคราว ต้องเปลี่ยนรหัสก่อนใช้หน้าอื่น (เซิร์ฟเวอร์บังคับอีกชั้น) */
+  mustChangePassword?: boolean;
 }
 
 export interface Session {
@@ -21,18 +23,18 @@ const LEGACY_KEYS = ["cred", "user", "sessionToken"];
 
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
 
-function parseSession(raw: string | null): Session | null {
+export function parseSession(raw: string | null): Session | null {
   if (!raw) return null;
   try {
     const v: unknown = JSON.parse(raw);
     if (typeof v !== "object" || v === null) return null;
     const { token, user } = v as { token?: unknown; user?: Record<string, unknown> };
     if (typeof token !== "string" || token === "" || typeof user !== "object" || user === null) return null;
-    const { username, fullName, role, company, wards } = user;
+    const { username, fullName, role, company, wards, mustChangePassword } = user;
     if (typeof username !== "string" || username === "" || typeof fullName !== "string" || typeof role !== "string" || typeof company !== "string" || !isStringArray(wards)) {
       return null;
     }
-    return { token, user: { username, fullName, role, company, wards } };
+    return { token, user: { username, fullName, role, company, wards, ...(mustChangePassword === true ? { mustChangePassword: true } : {}) } };
   } catch {
     return null;
   }

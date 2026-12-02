@@ -10,6 +10,8 @@ export type SessionUser = {
   // ชื่อหอที่เข้าถึงได้: admin = ทุกหอในชีต Wards · ward = หอเดียวของตัวเอง · technician = หอใน user_wards เท่านั้น
   wards: string[];
   company: string;
+  // รหัสชั่วคราว (0003): session นี้เรียกได้แค่ changePassword กับ logout จนกว่าจะเปลี่ยนรหัส
+  mustChangePassword: boolean;
 };
 
 // อายุ session เท่า SESSION_TTL_SECONDS ใน Code.js (8 ชั่วโมง)
@@ -31,7 +33,7 @@ export async function createSession(db: Db, userId: number): Promise<string> {
 export async function getSessionUser(db: Db, token: unknown): Promise<SessionUser | null> {
   if (typeof token !== "string" || token === "" || token.length > 200) return null;
   const { rows } = await db.query(
-    `SELECT u.id, u.username, u.full_name, u.role, u.company, COALESCE(w.name, '') AS ward,
+    `SELECT u.id, u.username, u.full_name, u.role, u.company, u.password_must_change, COALESCE(w.name, '') AS ward,
             CASE u.role
               WHEN 'admin' THEN ARRAY(SELECT btrim(x.name) FROM wards x WHERE x.in_wards_sheet AND x.deleted_at IS NULL ORDER BY x.id)
               WHEN 'technician' THEN ARRAY(SELECT btrim(x.name) FROM user_wards uw JOIN wards x ON x.id = uw.ward_id
@@ -56,5 +58,6 @@ export async function getSessionUser(db: Db, token: unknown): Promise<SessionUse
     // role ward: หอเดียวจาก users.ward_id (ไม่มีหอ = ว่าง); admin/technician มาจากคำสั่งด้านบน
     wards: Array.isArray(r.wards) ? r.wards.map(String).filter(Boolean) : ward ? [ward] : [],
     company: String(r.company),
+    mustChangePassword: r.password_must_change === true,
   };
 }

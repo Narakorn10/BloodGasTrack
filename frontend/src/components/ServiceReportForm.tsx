@@ -1,147 +1,159 @@
 "use client";
 
-import { useState } from "react";
-import { useForm, useWatch } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import * as z from "zod";
-import { CheckCircle2, Droplets, Send, Wrench } from "lucide-react";
+import { useRef, useState, type FormEvent } from "react";
 import { api } from "@/lib/api";
-import { User } from "@/lib/types";
+import { thaiError } from "@/lib/messages";
+import type { SessionUser } from "@/lib/session";
+import { Button } from "./ui/Button";
+import { Field, inputClass } from "./ui/Field";
+import { Sheet } from "./ui/Sheet";
 
-const schema = z.object({
-  serviceWork: z.string().trim().min(1, "โปรดระบุงานที่ดำเนินการ"),
-  servicePmPerformed: z.boolean(),
-  serviceReagentChanged: z.boolean(),
-  serviceWashChanged: z.boolean(),
-  serviceQcChanged: z.boolean(),
-  comment: z.string().optional(),
-});
+const CHECKS = [
+  { key: "servicePmPerformed", label: "ทำ PM" },
+  { key: "serviceReagentChanged", label: "เปลี่ยน Reagent" },
+  { key: "serviceWashChanged", label: "เปลี่ยน Wash" },
+  { key: "serviceQcChanged", label: "เปลี่ยน QC" },
+] as const;
+type CheckKey = (typeof CHECKS)[number]["key"];
+type Checks = Record<CheckKey, boolean>;
+const NO_CHECKS: Checks = { servicePmPerformed: false, serviceReagentChanged: false, serviceWashChanged: false, serviceQcChanged: false };
 
-type FormValues = z.infer<typeof schema>;
-
-function PackAction({
-  label,
-  checked,
-  onChange,
-}: {
-  label: string;
-  checked: boolean;
-  onChange: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onChange}
-      className={`flex items-center justify-between rounded-2xl border p-4 text-left transition ${
-        checked ? "border-rose-300 bg-rose-50 text-rose-700" : "border-slate-200 bg-white text-slate-600"
-      }`}
-    >
-      <span className="font-bold">{label}</span>
-      <span className="text-xs font-extrabold">{checked ? "เปลี่ยนแล้ว" : "ไม่ได้เปลี่ยน"}</span>
-    </button>
-  );
+interface ServiceReportFormProps {
+  user: SessionUser;
+  /** เรียกเมื่อส่งสำเร็จ (หน้าแม่แสดงข้อความ) */
+  onSent: () => void;
 }
 
-export function ServiceReportForm({
-  ward,
-  user,
-  onSuccess,
-  showToast,
-}: {
-  ward: string;
-  user: User;
-  onSuccess: () => void;
-  showToast: (message: string, isError?: boolean) => void;
-}) {
-  const [submitting, setSubmitting] = useState(false);
-  const { register, handleSubmit, reset, setValue, control, formState: { errors } } = useForm<FormValues>({
-    resolver: zodResolver(schema),
-    defaultValues: {
-      serviceWork: "",
-      servicePmPerformed: false,
-      serviceReagentChanged: false,
-      serviceWashChanged: false,
-      serviceQcChanged: false,
-      comment: "",
-    },
-  });
-  const servicePmPerformed = useWatch({ control, name: "servicePmPerformed" });
-  const serviceReagentChanged = useWatch({ control, name: "serviceReagentChanged" });
-  const serviceWashChanged = useWatch({ control, name: "serviceWashChanged" });
-  const serviceQcChanged = useWatch({ control, name: "serviceQcChanged" });
+export function ServiceReportForm({ user, onSent }: ServiceReportFormProps) {
+  const single = user.wards.length === 1 ? user.wards[0] : "";
+  const [ward, setWard] = useState(single);
+  const [work, setWork] = useState("");
+  const [comment, setComment] = useState("");
+  const [checks, setChecks] = useState<Checks>(NO_CHECKS);
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const [showErrors, setShowErrors] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const savingRef = useRef(false);
+  const sentRef = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
 
-  const onSubmit = async (values: FormValues) => {
-    setSubmitting(true);
-    try {
-      const response = await api.post("saveServiceReport", { data: { ...values, ward } });
-      if (!response.success) throw new Error(response.message || "บันทึกรายงานไม่สำเร็จ");
-      reset();
-      onSuccess();
-      showToast("บันทึกรายงานงานช่างสำเร็จ");
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : "บันทึกรายงานไม่สำเร็จ", true);
-    } finally {
-      setSubmitting(false);
+  const errors = { ward: ward ? "" : "กรุณาเลือกหอ", work: work.trim() ? "" : "กรุณาระบุงานที่ทำ" };
+
+  // แก้ข้อมูลหลังเคยส่งแล้ว (ผลอาจไม่ชัดเจน) = คำขอใหม่ ต้องใช้ requestId ใหม่; ลองซ้ำโดยไม่แก้ใช้ id เดิม
+  function edit(apply: () => void) {
+    if (sentRef.current) {
+      sentRef.current = false;
+      setRequestId(crypto.randomUUID());
     }
-  };
+    apply();
+  }
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    const firstBad = errors.ward ? "ward" : errors.work ? "serviceWork" : "";
+    if (firstBad) {
+      setShowErrors(true);
+      formRef.current?.querySelector<HTMLElement>(`[name="${firstBad}"]`)?.focus();
+      return;
+    }
+    setSaveError("");
+    setReviewing(true);
+  }
+
+  async function confirm() {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setBusy(true);
+    setSaveError("");
+    sentRef.current = true;
+    const res = await api.post("saveServiceReport", { data: { ward, serviceWork: work.trim(), comment: comment.trim(), ...checks, requestId } });
+    if (res.success) {
+      setWork("");
+      setComment("");
+      setChecks(NO_CHECKS);
+      setWard(single);
+      setShowErrors(false);
+      setReviewing(false);
+      sentRef.current = false;
+      setRequestId(crypto.randomUUID());
+      onSent();
+    } else {
+      setSaveError(thaiError(res.message));
+    }
+    savingRef.current = false;
+    setBusy(false);
+  }
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
-      <div className="rounded-2xl border border-indigo-200 bg-indigo-50 p-5">
-        <div className="flex items-start gap-3">
-          <span className="rounded-xl bg-indigo-600 p-2.5 text-white"><Wrench size={20} /></span>
-          <div>
-            <h2 className="font-extrabold text-indigo-950">รายงานการเข้าบริการ</h2>
-            <p className="mt-1 text-sm text-indigo-800">{user.company || "บริษัทไม่ระบุ"} · {user.fullName}</p>
-            <p className="mt-1 text-xs font-semibold text-indigo-700">รายงานนี้จะไม่แก้ไขปริมาณน้ำยา, Lot หรือ EXP ของ Ward</p>
-          </div>
-        </div>
+    <form ref={formRef} onSubmit={onSubmit} noValidate className="flex flex-1 flex-col gap-4">
+      <div className="grid grid-cols-1 gap-4 rounded-card border border-border bg-card p-4 sm:grid-cols-2">
+        <Field label="บริษัท">
+          <input className={inputClass} value={user.company} readOnly />
+        </Field>
+        <Field label="ชื่อช่าง">
+          <input className={inputClass} value={user.fullName || user.username} readOnly />
+        </Field>
       </div>
 
-      <label className="block space-y-2">
-        <span className="text-sm font-bold text-slate-700">งานที่ดำเนินการ</span>
-        <textarea
-          {...register("serviceWork")}
-          placeholder="ระบุอาการที่ตรวจพบ งานที่ซ่อม/ปรับตั้ง และคำแนะนำแก่ Ward"
-          className="min-h-36 w-full rounded-2xl border-2 border-slate-200 bg-white px-5 py-4 text-sm leading-6 outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"
-        />
-        {errors.serviceWork && <p className="text-xs font-bold text-rose-600">{errors.serviceWork.message}</p>}
-      </label>
-
-      <button
-        type="button"
-        onClick={() => setValue("servicePmPerformed", !servicePmPerformed, { shouldDirty: true })}
-        className={`flex w-full items-center justify-between rounded-2xl border p-4 text-left ${servicePmPerformed ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-white text-slate-600"}`}
-      >
-        <span className="flex items-center gap-3"><CheckCircle2 size={19} /> ทำ Preventive Maintenance (PM)</span>
-        <span className="text-xs font-extrabold">{servicePmPerformed ? "ทำ PM แล้ว" : "ไม่ได้ทำ PM"}</span>
-      </button>
-
-      <div className="space-y-3">
-        <div className="flex items-center gap-2 text-sm font-bold text-slate-700"><Droplets size={17} /> ผลการเปลี่ยน Pack โดยช่าง</div>
-        <div className="grid gap-3 md:grid-cols-3">
-          <PackAction label="Reagent" checked={serviceReagentChanged} onChange={() => setValue("serviceReagentChanged", !serviceReagentChanged, { shouldDirty: true })} />
-          <PackAction label="Wash" checked={serviceWashChanged} onChange={() => setValue("serviceWashChanged", !serviceWashChanged, { shouldDirty: true })} />
-          <PackAction label="QC" checked={serviceQcChanged} onChange={() => setValue("serviceQcChanged", !serviceQcChanged, { shouldDirty: true })} />
+      <div className="flex flex-col gap-4 rounded-card border border-border bg-card p-4">
+        {single ? (
+          <p className="text-lg font-semibold">{single}</p>
+        ) : (
+          <Field label="หอ" error={showErrors ? errors.ward : ""}>
+            <select name="ward" className={inputClass} value={ward} onChange={(e) => edit(() => setWard(e.target.value))}>
+              <option value="">เลือกหอ</option>
+              {user.wards.map((w) => (
+                <option key={w} value={w}>
+                  {w}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        <Field label="งานที่ทำ" error={showErrors ? errors.work : ""}>
+          <textarea name="serviceWork" className={`${inputClass} min-h-28`} rows={4} value={work} onChange={(e) => edit(() => setWork(e.target.value))} />
+        </Field>
+        <div className="flex flex-col">
+          {CHECKS.map((c) => (
+            <label key={c.key} className="flex min-h-11 items-center gap-3">
+              <input type="checkbox" className="size-5 accent-primary" checked={checks[c.key]} onChange={(e) => edit(() => setChecks({ ...checks, [c.key]: e.target.checked }))} />
+              {c.label}
+            </label>
+          ))}
         </div>
+        <Field label="หมายเหตุ">
+          <textarea className={`${inputClass} min-h-20`} rows={2} value={comment} onChange={(e) => edit(() => setComment(e.target.value))} />
+        </Field>
       </div>
 
-      <label className="block space-y-2">
-        <span className="text-sm font-bold text-slate-700">ข้อความส่งต่อหรือข้อเสนอแนะ</span>
-        <textarea
-          {...register("comment")}
-          placeholder="ระบุสิ่งที่ Ward ต้องติดตามต่อ (ถ้ามี)"
-          className="min-h-24 w-full rounded-2xl border border-slate-200 bg-white px-5 py-4 text-sm leading-6 outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"
-        />
-      </label>
+      <div className="sticky bottom-0 -mx-4 mt-auto border-t border-border bg-card px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <Button type="submit" block>
+          ตรวจและส่งรายงาน
+        </Button>
+      </div>
 
-      <button
-        type="submit"
-        disabled={submitting}
-        className="flex w-full items-center justify-center gap-3 rounded-2xl bg-indigo-700 py-4 font-extrabold text-white shadow-lg shadow-indigo-200 transition hover:bg-indigo-800 disabled:opacity-50"
-      >
-        <Send size={18} /> {submitting ? "กำลังบันทึก..." : "บันทึกรายงานงานช่าง"}
-      </button>
+      {reviewing && (
+        <Sheet title="ตรวจก่อนบันทึก" subtitle={ward} busy={busy} error={saveError} onBack={() => setReviewing(false)} onConfirm={() => void confirm()}>
+          <dl className="flex flex-col gap-3">
+            <div>
+              <dt className="text-sm font-semibold text-muted-foreground">งานที่ทำ</dt>
+              <dd className="whitespace-pre-wrap text-lg">{work.trim()}</dd>
+            </div>
+            <div>
+              <dt className="text-sm font-semibold text-muted-foreground">รายการที่ทำ</dt>
+              <dd>{CHECKS.filter((c) => checks[c.key]).map((c) => c.label).join(", ") || "ไม่มี"}</dd>
+            </div>
+            {comment.trim() && (
+              <div>
+                <dt className="text-sm font-semibold text-muted-foreground">หมายเหตุ</dt>
+                <dd className="whitespace-pre-wrap">{comment.trim()}</dd>
+              </div>
+            )}
+          </dl>
+        </Sheet>
+      )}
     </form>
   );
 }

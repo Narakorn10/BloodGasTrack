@@ -33,12 +33,12 @@ export async function getWardDataBatchForUser(q: Queryable, user: SessionUser, w
   return { success: true, record: last.record, logs: logs.logs, wards: wards.wards };
 }
 
-// Code.js:parseAnyNum_ — ค่าดิบ 0<n≤1 ถือเป็นสัดส่วนแล้วคูณ 100 (กฎเดิมของระบบ)
+// ตามแบบ Code.js:parseAnyNum_ แต่ค่าที่ส่งมาคือเปอร์เซ็นต์ตรง ๆ (1 = 1%, 0.5 = 0.5%) ไม่คูณ 100 เหมือน Code.js
 export function parseAnyNum(v: unknown): number | null {
   if (v === null || v === undefined || v === "") return null;
+  if (typeof v !== "string" && typeof v !== "number") return null;
   const n = typeof v === "string" ? parseFloat(v.replace(/,/g, ".").replace(/[^0-9.-]/g, "").trim()) : Number(v);
   if (isNaN(n)) return null;
-  if (n > 0 && n <= 1) return Math.round(n * 100);
   return n;
 }
 

@@ -26,9 +26,9 @@ beforeEach(async () => {
   nurseId = await seedUser(db, { username: "nurse1", ward: icu, fullName: "พยาบาลสมมติ" });
   techId = await seedUser(db, { username: "tech1", role: "technician", fullName: "ช่างสมมติ", company: "บริษัทสมมติ" });
   await seedUserWards(db, techId, [icu]);
-  nurse = { id: nurseId, username: "nurse1", fullName: "พยาบาลสมมติ", role: "ward", ward: "ICU", wards: ["ICU"], company: "" };
-  tech = { id: techId, username: "tech1", fullName: "ช่างสมมติ", role: "technician", ward: "", wards: ["ICU"], company: "บริษัทสมมติ" };
-  admin = { id: 999, username: "admin1", fullName: "ผู้ดูแลสมมติ", role: "admin", ward: "", wards: ["ICU", "WardB"], company: "" };
+  nurse = { id: nurseId, username: "nurse1", fullName: "พยาบาลสมมติ", role: "ward", ward: "ICU", wards: ["ICU"], company: "", mustChangePassword: false };
+  tech = { id: techId, username: "tech1", fullName: "ช่างสมมติ", role: "technician", ward: "", wards: ["ICU"], company: "บริษัทสมมติ", mustChangePassword: false };
+  admin = { id: 999, username: "admin1", fullName: "ผู้ดูแลสมมติ", role: "admin", ward: "", wards: ["ICU", "WardB"], company: "", mustChangePassword: false };
 });
 afterEach(() => pg.close());
 
@@ -77,9 +77,11 @@ describe("saveRecord: ครั้งแรกและครั้งถัด�
     expect(await count("reagent_status")).toBe(0);
     expect(await count("audit_log")).toBe(0);
   });
-  it("กฎเดิม: ค่าดิบ 0<n≤1 ถือเป็นสัดส่วน (0.5 -> 50), ขอบ 0 และ 100 รับได้", async () => {
-    await saveRecordForUser(db, nurse, { ward: "ICU", reagent: 0.5, wash: 0, qc: 100 });
-    expect(await rec()).toMatchObject({ reagent: 50, wash: 0, qc: 100 });
+  it("ค่าที่ส่งมาคือเปอร์เซ็นต์ตรง ๆ (0.5 = 0.5%, 1 = 1%), ขอบ 0 และ 100 รับได้", async () => {
+    await saveRecordForUser(db, nurse, { ward: "ICU", reagent: 0.5, wash: 1, qc: 100 });
+    expect(await rec()).toMatchObject({ reagent: 0.5, wash: 1, qc: 100 });
+    await saveRecordForUser(db, nurse, { ward: "ICU", reagent: "1", wash: "0,5", qc: 0 });
+    expect(await rec()).toMatchObject({ reagent: 1, wash: 0.5, qc: 0 });
   });
   it("ค่าที่ฐานเก็บไม่ได้ถูกปฏิเสธ (วันที่เสีย, waste แปลก) แทนที่จะล้มกลางทาง", async () => {
     await expect(saveRecordForUser(db, nurse, { ward: "ICU", reagentExpiry: "2027-02-31" })).rejects.toThrow(/date/i);

@@ -3,12 +3,13 @@
 // ข้อมูลทั้งหมดเป็นค่าสมมติ ไม่มีรหัสผ่านจริง ไม่ต่อ Neon / Vercel / Google Sheets
 import type { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { applyMigration, asApp, failure, newDb, newDbAt0001, newEmptyDb, readMigration } from "../../test/pglite";
+import { applyMigration, asApp, failure, newDb, newDbAt0001, newDbAt0002, newDbAt0003, newEmptyDb, readMigration } from "../../test/pglite";
 
 const SHA256_OF_NOTHING = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"; // ค่าแฮชตัวอย่าง 64 ตัวฐาน 16 (ไม่ใช่รหัสของใคร)
 const BCRYPT_LIKE = "$2b$10$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ01234"; // รูปแบบสมมติ ขึ้นต้น $2
 
 const EXPECTED_TABLES = [
+  "admin_audit",
   "alert_digests",
   "audit_log",
   "import_raw",
@@ -51,15 +52,15 @@ async function publicTables(d: PGlite): Promise<string[]> {
 }
 
 describe("P1: สร้างสคีมาได้ และมีตารางครบ", () => {
-  it("รัน 0001 + 0002 แล้วมีตารางครบ 13 ตาราง ไม่เกิน", async () => {
+  it("รัน 0001 + 0002 + 0003 แล้วมีตารางครบ 14 ตาราง ไม่เกิน", async () => {
     expect(await publicTables(db)).toEqual(EXPECTED_TABLES);
   });
 });
 
 describe("P2: ชื่อหอซ้ำถูกปฏิเสธ และ soft delete", () => {
   it("ชื่อหอซ้ำ (ไม่สนตัวพิมพ์และช่องว่างหัวท้าย) ถูกปฏิเสธ แต่ชื่อว่างก็ไม่รับ", async () => {
-    await addWard("NICU");
-    expect(await failure(db, "INSERT INTO wards(name) VALUES ($1)", [" nicu "])).toMatch(/unique|duplicate/i);
+    await addWard("Test Ward B");
+    expect(await failure(db, "INSERT INTO wards(name) VALUES ($1)", [" test ward b "])).toMatch(/unique|duplicate/i);
     expect(await failure(db, "INSERT INTO wards(name) VALUES ($1)", ["   "])).toMatch(/check constraint/i);
   });
 
@@ -81,7 +82,7 @@ describe("P2: ชื่อหอซ้ำถูกปฏิเสธ และ s
 
 describe("P3: ค่า % เก็บแล้วอ่านได้ตรง และค่านอก 0–100 ถูกปฏิเสธ", () => {
   it("1% เก็บแล้วอ่านได้ 1 (ไม่ใช่ 100) และ 0, 100, NULL รับได้", async () => {
-    const w = await addWard("NICU");
+    const w = await addWard("หอทดสอบ B");
     await db.query("INSERT INTO reagent_status(ward_id, updated_at, reagent_pct, wash_pct, qc_pct) VALUES ($1, now(), 1, 0, 100)", [w]);
     const r = await db.query<{ a: number; b: number; c: number }>("SELECT reagent_pct::float8 AS a, wash_pct::float8 AS b, qc_pct::float8 AS c FROM reagent_status");
     expect(r.rows[0]).toEqual({ a: 1, b: 0, c: 100 });
@@ -90,7 +91,7 @@ describe("P3: ค่า % เก็บแล้วอ่านได้ตรง
   });
 
   it("ค่านอก 0–100 ถูกปฏิเสธทั้ง reagent_status และ audit_log (ทุกชนิดน้ำยา)", async () => {
-    const w = await addWard("NICU");
+    const w = await addWard("หอทดสอบ B");
     for (const col of ["reagent_pct", "wash_pct", "qc_pct"]) {
       for (const bad of [100.01, -0.01, 1000]) {
         expect(await failure(db, `INSERT INTO reagent_status(ward_id, updated_at, ${col}) VALUES ($1, now(), $2)`, [w, bad]), `reagent_status.${col}=${bad}`).toMatch(/check constraint|out of range|overflow/i);
@@ -102,7 +103,7 @@ describe("P3: ค่า % เก็บแล้วอ่านได้ตรง
 
 describe("P4: หอหนึ่งมีสถานะล่าสุดแถวเดียว", () => {
   it("reagent_status ใส่หอเดิมซ้ำไม่ได้ แต่อัปเดตแถวเดิมได้", async () => {
-    const w = await addWard("NICU");
+    const w = await addWard("หอทดสอบ B");
     await db.query("INSERT INTO reagent_status(ward_id, updated_at, reagent_pct) VALUES ($1, now(), 10)", [w]);
     expect(await failure(db, "INSERT INTO reagent_status(ward_id, updated_at, reagent_pct) VALUES ($1, now(), 20)", [w])).toMatch(/unique|duplicate|primary key/i);
     await db.query("UPDATE reagent_status SET reagent_pct = 20 WHERE ward_id = $1", [w]);
@@ -112,14 +113,16 @@ describe("P4: หอหนึ่งมีสถานะล่าสุดแถ
 });
 
 describe("P5: role แอปมีสิทธิ์น้อย ประวัติเพิ่ม/อ่านอย่างเดียว ไม่มีการลบจริง", () => {
-  it("role แอปไม่มีสิทธิ์ DELETE ในตารางใดเลย (ไม่ลบจริง)", async () => {
-    const w = await addWard("NICU");
+  it("role แอปไม่มีสิทธิ์ DELETE ในตารางใดเลย ยกเว้น user_wards (ตารางเชื่อม ไม่ใช่ประวัติ; 0003)", async () => {
+    const w = await addWard("หอทดสอบ B");
     const u = await addUser("nurse1", w);
     await db.query("INSERT INTO reagent_status(ward_id, updated_at) VALUES ($1, now())", [w]);
     await db.query("INSERT INTO audit_log(id, ward_id, occurred_at, source) VALUES ('legacy-2', $1, now(), 'sheet_import')", [w]);
     for (const t of EXPECTED_TABLES) {
-      const msg = await asApp(db, () => failure(db, `DELETE FROM ${t}`));
-      expect(msg, `DELETE FROM ${t}`).toMatch(/permission denied/i);
+      if (t !== "user_wards") {
+        const msg = await asApp(db, () => failure(db, `DELETE FROM ${t}`));
+        expect(msg, `DELETE FROM ${t}`).toMatch(/permission denied/i);
+      }
       const trunc = await asApp(db, () => failure(db, `TRUNCATE ${t}`));
       expect(trunc, `TRUNCATE ${t}`).toMatch(/permission denied|must be owner/i);
     }
@@ -127,7 +130,7 @@ describe("P5: role แอปมีสิทธิ์น้อย ประวั
   });
 
   it("role แอปเพิ่ม/อ่าน audit_log ได้ แต่แก้ไขไม่ได้ (ตาราง login_attempts และ alert_digests ก็เพิ่ม/อ่านอย่างเดียว)", async () => {
-    const w = await addWard("NICU");
+    const w = await addWard("หอทดสอบ B");
     await asApp(db, async () => {
       await db.query("INSERT INTO audit_log(id, ward_id, occurred_at, source) VALUES ('web-1', $1, now(), 'web')", [w]);
       const r = await db.query("SELECT id FROM audit_log");
@@ -141,7 +144,7 @@ describe("P5: role แอปมีสิทธิ์น้อย ประวั
   });
 
   it("role แอปอัปเดตสถานะน้ำยาได้ แต่สร้าง/ลบตารางไม่ได้", async () => {
-    const w = await addWard("NICU");
+    const w = await addWard("หอทดสอบ B");
     await db.query("INSERT INTO reagent_status(ward_id, updated_at, reagent_pct) VALUES ($1, now(), 5)", [w]);
     await asApp(db, async () => {
       await db.query("UPDATE reagent_status SET reagent_pct = 6 WHERE ward_id = $1", [w]);
@@ -188,11 +191,11 @@ describe("V2: import_raw ไม่รับคีย์ Password ในทุก
   });
 
   it("รับแถว Users ที่ไม่มี Password และหัวคอลัมน์จริงทุกชีต (ต้องไม่ปฏิเสธผิด)", async () => {
-    const users = { Username: "u", FullName: "F", Role: "nurse", Active: "TRUE", Ward: "NICU", Company: "" };
+    const users = { Username: "u", FullName: "F", Role: "nurse", Active: "TRUE", Ward: "หอทดสอบ B", Company: "" };
     expect(await insertRaw("Users", JSON.stringify(users), 2)).toBeNull();
-    expect(await insertRaw("Wards", JSON.stringify({ Ward: "NICU" }), 2)).toBeNull();
+    expect(await insertRaw("Wards", JSON.stringify({ Ward: "หอทดสอบ B" }), 2)).toBeNull();
     const records = {
-      Timestamp: "2026-01-01T00:00:00.000Z", Ward: "NICU", Worker: "w", "Reagent (%)": 42, "Reagent Expiry": "2027-01-01", "Wash (%)": 1, "Wash Expiry": "", "QC (%)": 50, "QC Expiry": "",
+      Timestamp: "2026-01-01T00:00:00.000Z", Ward: "หอทดสอบ B", Worker: "w", "Reagent (%)": 42, "Reagent Expiry": "2027-01-01", "Wash (%)": 1, "Wash Expiry": "", "QC (%)": 50, "QC Expiry": "",
       Comment: "", Deprotein: "ไม่ได้ทำ", Condition: "ไม่ได้ทำ", Waste: "ไม่ได้ทิ้ง Waste", "Reagent Lot": "L1", "Wash Lot": "", "QC Lot": "", "Reagent Changed At": "", "Wash Changed At": "", "QC Changed At": "",
       "Service Visit": false, "Service Company": "", "Service Technician": "", "Service Work": "", "Service PM Performed": false, "Service Reagent Changed": false, "Service Wash Changed": false, "Service QC Changed": false,
       "Log ID": "x", "Actor Username": "u", "Actor Name": "n", "Event Types": "[]", "Changes JSON": "[]", "Schema Version": 2,
@@ -210,7 +213,7 @@ describe("V2: import_raw ไม่รับคีย์ Password ในทุก
 
 describe("V3: Waste ใช้กฎเดียวกันทั้ง audit_log และ reagent_status", () => {
   it("ค่า Waste นอกสองค่าที่กำหนดถูกปฏิเสธในทั้งสองตาราง และสองค่าที่กำหนดรับได้", async () => {
-    const w = await addWard("NICU");
+    const w = await addWard("หอทดสอบ B");
     for (const bad of ["อื่น ๆ", "", "ทิ้ง waste"]) {
       expect(await failure(db, "INSERT INTO audit_log(id, ward_id, occurred_at, source, waste) VALUES ('legacy-9', $1, now(), 'sheet_import', $2)", [w, bad]), `audit_log ${bad}`).toMatch(/check constraint/i);
       expect(await failure(db, "INSERT INTO reagent_status(ward_id, updated_at, waste) VALUES ($1, now(), $2)", [w, bad]), `reagent_status ${bad}`).toMatch(/check constraint/i);
@@ -222,7 +225,7 @@ describe("V3: Waste ใช้กฎเดียวกันทั้ง audit_lo
 
 describe("V4: audit_log.id เป็นข้อความ รับ legacy-<เลขแถว>", () => {
   it("รับ legacy-12 แต่ไม่รับ id ว่าง และ id ซ้ำ", async () => {
-    const w = await addWard("NICU");
+    const w = await addWard("หอทดสอบ B");
     const ins = (id: string) => failure(db, "INSERT INTO audit_log(id, ward_id, occurred_at, source) VALUES ($1, $2, now(), 'sheet_import')", [id, w]);
     expect(await ins("legacy-12")).toBeNull();
     expect(await ins("legacy-12")).toMatch(/duplicate|unique|primary key/i);
@@ -295,7 +298,7 @@ describe("line_pending: ต้องตั้ง consumed_at ก่อนสร�
 });
 
 describe("ไฟล์ migration ไม่มีรหัสผ่านหรือความลับ", () => {
-  for (const file of ["0001_init.sql", "0001_init_rollback.sql", "0002_user_wards.sql", "0002_user_wards_rollback.sql"]) {
+  for (const file of ["0001_init.sql", "0001_init_rollback.sql", "0002_user_wards.sql", "0002_user_wards_rollback.sql", "0003_settings.sql", "0003_settings_rollback.sql", "0004_prehash.sql", "0004_prehash_rollback.sql"]) {
     it(`${file} ไม่มีรหัสผ่าน แฮชรหัส หรือ connection string`, () => {
       const text = readMigration(file);
       expect(text).not.toMatch(/PASSWORD\s+'/i); // CREATE ROLE ... PASSWORD '...'
@@ -311,24 +314,34 @@ describe("ไฟล์ migration ไม่มีรหัสผ่านหร�
 describe("ไฟล์ย้อนกลับ (rollback)", () => {
   it("ลบตารางครบและ role แอป แล้วรันซ้ำได้ ไม่ error", async () => {
     expect((await publicTables(db)).length).toBe(EXPECTED_TABLES.length);
+    await applyMigration(db, "0004_prehash_rollback.sql");
+    await applyMigration(db, "0003_settings_rollback.sql");
     await applyMigration(db, "0002_user_wards_rollback.sql");
     await applyMigration(db, "0001_init_rollback.sql");
     expect(await publicTables(db)).toEqual([]);
     const role = await db.query("SELECT 1 FROM pg_roles WHERE rolname = 'bgt_app'");
     expect(role.rows).toHaveLength(0);
-    await applyMigration(db, "0002_user_wards_rollback.sql"); // รันซ้ำ
+    await applyMigration(db, "0004_prehash_rollback.sql");
+    await applyMigration(db, "0003_settings_rollback.sql"); // รันซ้ำ (บนฐานว่าง)
+    await applyMigration(db, "0002_user_wards_rollback.sql");
     await applyMigration(db, "0001_init_rollback.sql");
     expect(await publicTables(db)).toEqual([]);
   });
 
   it("ย้อนกลับแล้วรัน 0001_init.sql ใหม่ได้ (วนซ้อมได้) และบนฐานว่างก็ย้อนกลับได้โดยไม่ error", async () => {
+    await applyMigration(db, "0004_prehash_rollback.sql");
+    await applyMigration(db, "0003_settings_rollback.sql");
     await applyMigration(db, "0002_user_wards_rollback.sql");
     await applyMigration(db, "0001_init_rollback.sql");
     await applyMigration(db, "0001_init.sql");
     await applyMigration(db, "0002_user_wards.sql");
+    await applyMigration(db, "0003_settings.sql");
+    await applyMigration(db, "0004_prehash.sql");
     expect(await publicTables(db)).toEqual(EXPECTED_TABLES);
     const empty = newEmptyDb();
     try {
+      await applyMigration(empty, "0004_prehash_rollback.sql");
+      await applyMigration(empty, "0003_settings_rollback.sql");
       await applyMigration(empty, "0002_user_wards_rollback.sql");
       await applyMigration(empty, "0001_init_rollback.sql");
       expect(await publicTables(empty)).toEqual([]);
@@ -350,26 +363,33 @@ describe("0002: user_wards (ช่างดูแลหลายหอ)", () => 
     expect(await failure(db, "INSERT INTO user_wards(user_id, ward_id) VALUES ($1, $2)", [u, w2 + 100])).toMatch(/foreign key/i);
   });
 
-  it("role แอป (bgt_app) อ่านได้อย่างเดียว: เพิ่ม/แก้/ลบไม่ได้", async () => {
-    const w = await addWard("WardA");
-    const u = await addUser("tech1");
-    await db.query("INSERT INTO user_wards(user_id, ward_id) VALUES ($1, $2)", [u, w]);
-    const sel = await asApp(db, () => failure(db, "SELECT * FROM user_wards"));
-    expect(sel).toBeNull();
-    for (const sql of ["INSERT INTO user_wards(user_id, ward_id) VALUES (1, 1)", "UPDATE user_wards SET ward_id = ward_id", "DELETE FROM user_wards"]) {
-      expect(await asApp(db, () => failure(db, sql)), sql).toMatch(/permission denied/i);
+  it("เมื่อรันถึง 0002 เท่านั้น role แอป (bgt_app) อ่านได้อย่างเดียว: เพิ่ม/แก้/ลบไม่ได้ (0003 เพิ่ม INSERT/DELETE)", async () => {
+    const d = await newDbAt0002();
+    try {
+      const w = await d.query<{ id: number }>("INSERT INTO wards(name) VALUES ('WardA') RETURNING id");
+      const u = await d.query<{ id: number }>("INSERT INTO users(username, password_state, role) VALUES ('tech1', 'must_reset', 'technician') RETURNING id");
+      await d.query("INSERT INTO user_wards(user_id, ward_id) VALUES ($1, $2)", [u.rows[0].id, w.rows[0].id]);
+      expect(await asApp(d, () => failure(d, "SELECT * FROM user_wards"))).toBeNull();
+      for (const sql of ["INSERT INTO user_wards(user_id, ward_id) VALUES (1, 1)", "UPDATE user_wards SET ward_id = ward_id", "DELETE FROM user_wards"]) {
+        expect(await asApp(d, () => failure(d, sql)), sql).toMatch(/permission denied/i);
+      }
+    } finally {
+      await d.close();
     }
   });
 
   it("rollback 0002 ลบแค่ user_wards: 0001 ยังสมบูรณ์ (ตารางเดิมและข้อมูลเดิมอยู่ครบ) และรันซ้ำได้", async () => {
     const w = await addWard("WardA");
     await addUser("nurse1", w);
+    await applyMigration(db, "0004_prehash_rollback.sql");
+    await applyMigration(db, "0003_settings_rollback.sql");
     await applyMigration(db, "0002_user_wards_rollback.sql");
     await applyMigration(db, "0002_user_wards_rollback.sql");
-    expect(await publicTables(db)).toEqual(EXPECTED_TABLES.filter((t) => t !== "user_wards"));
+    expect(await publicTables(db)).toEqual(EXPECTED_TABLES.filter((t) => t !== "user_wards" && t !== "admin_audit"));
     const r = await db.query<{ n: number }>("SELECT count(*)::int AS n FROM users");
     expect(r.rows[0].n).toBe(1);
     await applyMigration(db, "0002_user_wards.sql"); // ใส่กลับได้
+    await applyMigration(db, "0003_settings.sql");
     expect(await publicTables(db)).toEqual(EXPECTED_TABLES);
   });
 
@@ -377,7 +397,209 @@ describe("0002: user_wards (ช่างดูแลหลายหอ)", () => 
     const d = await newDbAt0001();
     try {
       await applyMigration(d, "0002_user_wards.sql");
-      expect(await publicTables(d)).toEqual(EXPECTED_TABLES);
+      expect(await publicTables(d)).toEqual(EXPECTED_TABLES.filter((t) => t !== "admin_audit"));
+    } finally {
+      await d.close();
+    }
+  });
+});
+
+describe("0003: ตั้งค่า (รหัสชั่วคราว + admin_audit + สิทธิ์เขียน user_wards)", () => {
+  const BCRYPT_OK = BCRYPT_LIKE;
+  const addAdmin = async (username = "admin1"): Promise<number> => {
+    const r = await db.query<{ id: number }>(
+      "INSERT INTO users(username, password_state, password_hash, role) VALUES ($1, 'bcrypt', $2, 'admin') RETURNING id",
+      [username, BCRYPT_OK],
+    );
+    return Number(r.rows[0].id);
+  };
+  const auditRow = (id: string, changes: string, actor: number) =>
+    db.query("INSERT INTO admin_audit(id, actor_user_id, action, changes) VALUES ($1, $2, 'user_update', $3::jsonb)", [id, actor, changes]);
+
+  it("password_must_change ใช้ได้เฉพาะรหัส bcrypt ที่มีเวลาหมดอายุ (legacy_sha256 / must_reset / ไม่มีเวลา ถูกปฏิเสธ)", async () => {
+    const legacy = await failure(
+      db,
+      "INSERT INTO users(username, password_state, legacy_sha256, role, password_must_change, password_temp_expires_at) VALUES ('l1', 'legacy_sha256', $1, 'ward', true, now() + interval '1 day')",
+      [SHA256_OF_NOTHING],
+    );
+    expect(legacy).toMatch(/users_temp_requires_bcrypt/);
+    const reset = await failure(db, "INSERT INTO users(username, password_state, role, password_must_change, password_temp_expires_at) VALUES ('r1', 'must_reset', 'ward', true, now() + interval '1 day')");
+    expect(reset).toMatch(/users_temp_requires_bcrypt/);
+    const noExpiry = await failure(db, "INSERT INTO users(username, password_state, password_hash, role, password_must_change) VALUES ('n1', 'bcrypt', $1, 'ward', true)", [BCRYPT_OK]);
+    expect(noExpiry).toMatch(/users_temp_requires_bcrypt/);
+    const ok = await failure(
+      db,
+      "INSERT INTO users(username, password_state, password_hash, role, password_must_change, password_temp_expires_at) VALUES ('t1', 'bcrypt', $1, 'ward', true, now() + interval '1 day')",
+      [BCRYPT_OK],
+    );
+    expect(ok).toBeNull();
+  });
+
+  it("ผู้ใช้เดิมได้ค่าเริ่มต้น password_must_change = false และไม่มีเวลาหมดอายุ", async () => {
+    await addUser("old1");
+    const r = await db.query<{ m: boolean; e: string | null }>("SELECT password_must_change AS m, password_temp_expires_at AS e FROM users WHERE username = 'old1'");
+    expect(r.rows[0]).toEqual({ m: false, e: null });
+  });
+
+  it("admin_audit.changes ปฏิเสธคีย์ที่เป็นรหัส/แฮช/token ทุกระดับและทุกแบบตัวพิมพ์", async () => {
+    const a = await addAdmin();
+    let n = 0;
+    for (const bad of [
+      '[{"newPassword":"x"}]',
+      '[{"password_hash":"x"}]',
+      '[{"TempPassword":"x"}]',
+      '[{"field":"role","before":{"sessionToken":"x"}}]',
+      '[{"a":[{"b":{"PASSWORD ":"x"}}]}]',
+      '[{"legacyHash":"x"}]',
+      '[{"Token":"x"}]',
+    ]) {
+      expect(await failure(db, "INSERT INTO admin_audit(id, actor_user_id, action, changes) VALUES (gen_random_uuid(), $1, 'user_update', $2::jsonb)", [a, bad]), bad).toMatch(/check constraint/i);
+      n++;
+    }
+    expect(n).toBe(7);
+    // ค่าปกติ (ก่อน/หลัง) รับได้ รวมค่าว่างและค่าที่เป็นข้อความธรรมดา
+    await auditRow("11111111-1111-4111-8111-111111111111", '[{"field":"role","before":"ward","after":"technician"}]', a);
+    await auditRow("22222222-2222-4222-8222-222222222222", "[]", a);
+  });
+
+  it("admin_audit: action ต้องเป็นหนึ่งในที่กำหนด และ id (= requestId) ซ้ำไม่ได้", async () => {
+    const a = await addAdmin();
+    expect(
+      await failure(db, "INSERT INTO admin_audit(id, actor_user_id, action) VALUES (gen_random_uuid(), $1, 'delete_everything')", [a]),
+    ).toMatch(/check constraint/i);
+    await auditRow("33333333-3333-4333-8333-333333333333", "[]", a);
+    expect(await failure(db, "INSERT INTO admin_audit(id, actor_user_id, action) VALUES ('33333333-3333-4333-8333-333333333333', $1, 'user_update')", [a])).toMatch(/unique|duplicate/i);
+  });
+
+  it("role แอป (bgt_app): เพิ่ม/ลบ user_wards ได้ แก้ไม่ได้ · เพิ่ม/อ่าน admin_audit ได้ แก้/ลบ/TRUNCATE ไม่ได้", async () => {
+    const a = await addAdmin();
+    const w = await addWard("WardA");
+    const t = await addUser("tech1");
+    await asApp(db, async () => {
+      await db.query("INSERT INTO user_wards(user_id, ward_id) VALUES ($1, $2)", [t, w]);
+      expect((await db.query("SELECT 1 FROM user_wards")).rows).toHaveLength(1);
+      await db.query("DELETE FROM user_wards WHERE user_id = $1", [t]);
+      await db.query("INSERT INTO admin_audit(id, actor_user_id, action, target_user_id) VALUES (gen_random_uuid(), $1, 'user_create', $2)", [a, t]);
+      expect((await db.query("SELECT 1 FROM admin_audit")).rows).toHaveLength(1);
+    });
+    for (const sql of ["UPDATE user_wards SET ward_id = ward_id", "UPDATE admin_audit SET action = 'user_update'", "DELETE FROM admin_audit", "TRUNCATE admin_audit"]) {
+      expect(await asApp(db, () => failure(db, sql)), sql).toMatch(/permission denied/i);
+    }
+  });
+
+  it("role แอปแก้คอลัมน์ใหม่ของ users ได้ (สิทธิ์ UPDATE ระดับตารางมาจาก 0001)", async () => {
+    const u = await addUser("x1");
+    const msg = await asApp(db, () =>
+      failure(db, "UPDATE users SET password_must_change = false, password_temp_expires_at = NULL WHERE id = $1", [u]),
+    );
+    expect(msg).toBeNull();
+  });
+
+  it("rollback 0003: 0002 ยังสมบูรณ์ (user_wards และข้อมูลอยู่ สิทธิ์กลับเป็นอ่านอย่างเดียว) คอลัมน์/ตารางของ 0003 หาย รันซ้ำได้ ใส่กลับได้", async () => {
+    const w = await addWard("WardA");
+    const t = await addUser("tech1");
+    await db.query("INSERT INTO user_wards(user_id, ward_id) VALUES ($1, $2)", [t, w]);
+    await applyMigration(db, "0004_prehash_rollback.sql");
+    await applyMigration(db, "0003_settings_rollback.sql");
+    await applyMigration(db, "0004_prehash_rollback.sql");
+    await applyMigration(db, "0003_settings_rollback.sql");
+    expect(await publicTables(db)).toEqual(EXPECTED_TABLES.filter((x) => x !== "admin_audit"));
+    const cols = await db.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name IN ('password_must_change','password_temp_expires_at')");
+    expect(cols.rows).toHaveLength(0);
+    const kept = await db.query<{ n: number }>("SELECT count(*)::int AS n FROM user_wards");
+    expect(kept.rows[0].n).toBe(1);
+    expect(await asApp(db, () => failure(db, "SELECT * FROM user_wards"))).toBeNull();
+    for (const sql of ["INSERT INTO user_wards(user_id, ward_id) VALUES (1, 1)", "DELETE FROM user_wards"]) {
+      expect(await asApp(db, () => failure(db, sql)), sql).toMatch(/permission denied/i);
+    }
+    await applyMigration(db, "0003_settings.sql");
+    expect(await publicTables(db)).toEqual(EXPECTED_TABLES);
+  });
+
+  it("0003 ใช้บนฐานที่รันถึง 0002 และมีผู้ใช้อยู่แล้วได้ (ผู้ใช้เดิมไม่ถูกแตะ)", async () => {
+    const d = await newDbAt0002();
+    try {
+      await d.query("INSERT INTO users(username, password_state, role) VALUES ('old1', 'must_reset', 'ward')");
+      await applyMigration(d, "0003_settings.sql");
+      const r = await d.query<{ username: string; m: boolean }>("SELECT username, password_must_change AS m FROM users");
+      expect(r.rows).toEqual([{ username: "old1", m: false }]);
+    } finally {
+      await d.close();
+    }
+  });
+});
+
+describe("0004: password_prehash (รหัสใหม่ใช้ SHA-256 → base64 ก่อน bcrypt)", () => {
+  const HASH = BCRYPT_LIKE;
+  const insertUser = (username: string, state: string, prehash: boolean) =>
+    failure(
+      db,
+      `INSERT INTO users(username, password_state, password_hash, legacy_sha256, role, password_prehash)
+       VALUES ($1, $2, $3, $4, 'ward', $5)`,
+      [username, state, state === "bcrypt" ? HASH : null, state === "legacy_sha256" ? SHA256_OF_NOTHING : null, prehash],
+    );
+
+  it("ผู้ใช้เดิมได้ค่าเริ่มต้น password_prehash = false (bcrypt ตรง ๆ ล็อกอินต่อได้)", async () => {
+    await addUser("old1");
+    const r = await db.query<{ p: boolean }>("SELECT password_prehash AS p FROM users WHERE username = 'old1'");
+    expect(r.rows).toEqual([{ p: false }]);
+  });
+
+  it("password_prehash = true ใช้ได้เฉพาะสถานะ bcrypt (legacy_sha256 / must_reset ถูกปฏิเสธ)", async () => {
+    expect(await insertUser("a1", "bcrypt", true)).toBeNull();
+    expect(await insertUser("a2", "bcrypt", false)).toBeNull();
+    expect(await insertUser("l1", "legacy_sha256", true)).toMatch(/users_prehash_requires_bcrypt/);
+    expect(await insertUser("r1", "must_reset", true)).toMatch(/users_prehash_requires_bcrypt/);
+    expect(await insertUser("l2", "legacy_sha256", false)).toBeNull();
+  });
+
+  it("ใช้ร่วมกับรหัสชั่วคราวของ 0003 ได้ (bcrypt + prehash + must_change + หมดอายุ)", async () => {
+    expect(
+      await failure(
+        db,
+        "INSERT INTO users(username, password_state, password_hash, role, password_prehash, password_must_change, password_temp_expires_at) VALUES ('t1', 'bcrypt', $1, 'ward', true, true, now() + interval '1 day')",
+        [HASH],
+      ),
+    ).toBeNull();
+  });
+
+  it("role แอป (bgt_app) แก้คอลัมน์ใหม่ได้ (สิทธิ์ UPDATE ระดับตารางจาก 0001)", async () => {
+    const u = await addUser("x1");
+    expect(await asApp(db, () => failure(db, "UPDATE users SET password_state = 'bcrypt', password_hash = $2, password_prehash = true WHERE id = $1", [u, HASH]))).toBeNull();
+  });
+
+  it("rollback 0004: ผู้ใช้ prehash ถูกตั้งเป็น must_reset (แอดมินรีเซ็ตให้) ผู้ใช้ bcrypt ตรง ๆ ไม่ถูกแตะ; รันซ้ำได้; 0003 ยังสมบูรณ์; ใส่กลับได้", async () => {
+    expect(await insertUser("pre1", "bcrypt", true)).toBeNull();
+    expect(await insertUser("plain1", "bcrypt", false)).toBeNull();
+    await applyMigration(db, "0004_prehash_rollback.sql");
+    await applyMigration(db, "0004_prehash_rollback.sql");
+    const col = await db.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'password_prehash'");
+    expect(col.rows).toHaveLength(0);
+    const rows = await db.query<{ username: string; password_state: string; has_hash: boolean }>(
+      "SELECT username, password_state, password_hash IS NOT NULL AS has_hash FROM users ORDER BY username",
+    );
+    expect(rows.rows).toEqual([
+      { username: "plain1", password_state: "bcrypt", has_hash: true },
+      { username: "pre1", password_state: "must_reset", has_hash: false },
+    ]);
+    const m = await db.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'password_must_change'");
+    expect(m.rows).toHaveLength(1);
+    expect(await publicTables(db)).toEqual(EXPECTED_TABLES);
+    await applyMigration(db, "0004_prehash.sql");
+    expect(await insertUser("again1", "bcrypt", true)).toBeNull();
+  });
+
+  it("0004 ใช้บนฐานที่รันถึง 0003 และมีผู้ใช้ (รวมรหัสชั่วคราว) อยู่แล้วได้ โดยผู้ใช้เดิมไม่ถูกแตะ", async () => {
+    const d = await newDbAt0003();
+    try {
+      await d.query(
+        "INSERT INTO users(username, password_state, password_hash, role, password_must_change, password_temp_expires_at) VALUES ('t1', 'bcrypt', $1, 'ward', true, now() + interval '1 day')",
+        [HASH],
+      );
+      await d.query("INSERT INTO users(username, password_state, role) VALUES ('imp1', 'must_reset', 'ward')");
+      await applyMigration(d, "0004_prehash.sql");
+      const r = await d.query<{ username: string; p: boolean; m: boolean }>("SELECT username, password_prehash AS p, password_must_change AS m FROM users ORDER BY username");
+      expect(r.rows).toEqual([{ username: "imp1", p: false, m: false }, { username: "t1", p: false, m: true }]);
     } finally {
       await d.close();
     }

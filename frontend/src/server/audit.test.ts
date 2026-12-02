@@ -42,9 +42,17 @@ describe("audit.ts ตรงกับ Code.js:803-862 ทุกกรณี", ()
   }
 });
 
-describe("parseAnyNum ตรงกับ Code.js:parseAnyNum_ (รวมกฎ 0<n≤1 คูณ 100)", () => {
-  it.each([[""], [null], [undefined], ["abc"], ["90"], ["0.5"], [0.42], [1], [0], ["1,5"], ["-3"], [250], ["55.55"], [true]])("%j", (v) => {
+// ระบบใหม่ถือค่าเป็นเปอร์เซ็นต์ตรง ๆ จึงต่างจาก Code.js:parseAnyNum_ เฉพาะช่วง 0<n≤1 (Code.js คูณ 100)
+describe("parseAnyNum ตรงกับ Code.js:parseAnyNum_ ยกเว้นช่วง 0<n≤1", () => {
+  it.each([[""], [null], [undefined], ["abc"], ["90"], [0], ["1,5"], ["-3"], [250], ["55.55"]])("%j", (v) => {
     const g = fromGas<number | null>("parseAnyNum_", v === undefined ? null : v);
     expect(parseAnyNum(v)).toEqual(g);
+  });
+  it("ค่าที่ไม่ใช่ข้อความ/ตัวเลข (เช่น true) ไม่ถูกตีเป็น 1 → null", () => {
+    expect(parseAnyNum(true)).toBeNull();
+    expect(parseAnyNum({})).toBeNull();
+  });
+  it.each([["0.5", 0.5], [0.42, 0.42], [1, 1], ["1", 1], ["0,25", 0.25]])("%j ไม่คูณ 100 → %j", (v, expected) => {
+    expect(parseAnyNum(v)).toBe(expected);
   });
 });

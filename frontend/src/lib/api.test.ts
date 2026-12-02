@@ -1,153 +1,136 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DRAFT_PREFIX, getSession, setSession } from "./session";
 
 const post = vi.fn();
 vi.mock("axios", () => ({ default: { post: (...a: unknown[]) => post(...a) } }));
 
 // ค่าทดสอบสมมติทั้งหมด
-const SAVED_USER = { username: "nurse1", fullName: "พยาบาลสมมติ", role: "ward", ward: "ICU", company: "", sessionToken: "tok-saved" };
-let store: Map<string, string>;
-let assign: ReturnType<typeof vi.fn>;
-let pathname: string;
-
-function installBrowser() {
-  store = new Map<string, string>();
-  assign = vi.fn();
-  pathname = "/dashboard";
-  vi.stubGlobal("localStorage", {
-    getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
-    setItem: (k: string, v: string) => void store.set(k, String(v)),
-    removeItem: (k: string) => void store.delete(k),
-  });
-  vi.stubGlobal("window", { location: { assign, get pathname() { return pathname; } } });
-}
+const USER = { username: "user-test-1", fullName: "ผู้ใช้ทดสอบ 1", role: "ward", company: "", wards: ["หอทดสอบ A"] };
+const assign = vi.fn();
 
 // โหลดโมดูลใหม่ทุกครั้ง เพราะ api.ts อ่านค่า env ตอนโหลด
-async function load(env: Record<string, string | undefined>) {
+async function load(env: Record<string, string> = {}) {
   vi.resetModules();
   vi.unstubAllEnvs();
-  for (const [k, v] of Object.entries(env)) if (v !== undefined) vi.stubEnv(k, v);
+  for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v);
   return import("./api");
 }
-
-const sentBody = () => JSON.parse(post.mock.calls[0][1] as string) as Record<string, unknown>;
-const sentUrl = () => post.mock.calls[0][0] as string;
+const body = () => post.mock.calls[0][1] as Record<string, unknown>;
 
 beforeEach(() => {
   post.mockReset();
   post.mockResolvedValue({ data: { success: true } });
-  installBrowser();
-  store.set("user", JSON.stringify(SAVED_USER));
-  store.set("cred", "รหัสเก่าที่ค้างอยู่-สมมติ");
-  store.set("sessionToken", "tok-saved");
+  assign.mockReset();
+  localStorage.clear();
+  sessionStorage.clear();
+  setSession({ token: "tok-saved", user: USER });
+  // jsdom ไม่ให้เปลี่ยนหน้าจริง: แทน location ด้วยตัวจำลองที่มี assign
+  vi.stubGlobal("location", { assign, pathname: "/dashboard", search: "?ward=A" });
 });
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
 
-describe("NEXT_PUBLIC_BACKEND=neon", () => {
-  const env = { NEXT_PUBLIC_BACKEND: "neon", NEXT_PUBLIC_GAS_URL: "fake-gas-id" };
-
-  it("ส่งไป /api/rpc และ body ไม่มี password/username (ยกเว้น login) แม้มี cred ค้างอยู่", async () => {
-    const { api, isMockMode } = await load(env);
+describe("api.post", () => {
+  it("ทุก action ไป /api/rpc พร้อม sessionToken จาก session", async () => {
+    const { api, isMockMode } = await load();
     expect(isMockMode).toBe(false);
-    await api.post("getWards");
-    expect(sentUrl()).toBe("/api/rpc");
-    const body = sentBody();
-    expect(body).toMatchObject({ action: "getWards", sessionToken: "tok-saved" });
-    expect(body).not.toHaveProperty("password");
-    expect(body).not.toHaveProperty("username");
-    expect(JSON.stringify(body)).not.toContain("รหัสเก่า");
+    for (const action of ["getWards", "getLastRecord", "getWardDataBatch", "getLogs", "saveRecord", "saveServiceReport", "logout"]) {
+      post.mockClear();
+      await api.post(action, { ward: "หอทดสอบ A" });
+      expect(post.mock.calls[0][0]).toBe("/api/rpc");
+      expect(body()).toMatchObject({ action, sessionToken: "tok-saved", ward: "หอทดสอบ A" });
+    }
   });
 
-  it("แม้ผู้เรียกส่ง password/username มาใน payload ก็ไม่ถูกส่งออก (ยกเว้น action login)", async () => {
-    const { api } = await load(env);
-    await api.post("getLogs", { ward: "ICU", username: "x", password: "y" });
-    expect(sentBody()).toMatchObject({ action: "getLogs", ward: "ICU" });
-    expect(sentBody()).not.toHaveProperty("password");
-    expect(sentBody()).not.toHaveProperty("username");
+  it("ไม่ส่ง password ออกไปเลย ยกเว้น action login (แม้ผู้เรียกใส่มาใน payload)", async () => {
+    const { api } = await load();
+    await api.post("getLogs", { ward: "หอทดสอบ A", password: "y" });
+    expect(body()).not.toHaveProperty("password");
   });
 
-  it("action login ส่ง username + password ตามปกติ และไม่ต้องมี sessionToken", async () => {
-    const { api } = await load(env);
-    store.clear();
-    await api.post("login", { username: "nurse1", password: "pw-สมมติ" });
-    expect(sentUrl()).toBe("/api/rpc");
-    expect(sentBody()).toMatchObject({ action: "login", username: "nurse1", password: "pw-สมมติ" });
+  it("adminCreateUser ส่ง username ไปใน body จริง (และไม่มี password)", async () => {
+    const { api } = await load();
+    await api.post("adminCreateUser", { username: "user-test-2", fullName: "ผู้ใช้ทดสอบ 2", role: "ward", wards: ["หอทดสอบ A"], requestId: "r1" });
+    expect(body()).toEqual({
+      action: "adminCreateUser",
+      sessionToken: "tok-saved",
+      username: "user-test-2",
+      fullName: "ผู้ใช้ทดสอบ 2",
+      role: "ward",
+      wards: ["หอทดสอบ A"],
+      requestId: "r1",
+    });
+    expect(body()).not.toHaveProperty("password");
   });
 
-  it("โหลดโมดูลแล้ว localStorage.cred ที่ค้างจากเวอร์ชันเดิมถูกลบ (อย่างอื่นไม่ถูกแตะ)", async () => {
-    await load(env);
-    expect(store.has("cred")).toBe(false);
-    expect(store.get("sessionToken")).toBe("tok-saved");
-    expect(store.has("user")).toBe(true);
+  it("login ส่ง username + password และไม่ส่ง sessionToken", async () => {
+    const { api } = await load();
+    await api.post("login", { username: "user-test-1", password: "pw-สมมติ" });
+    expect(body()).toEqual({ action: "login", username: "user-test-1", password: "pw-สมมติ" });
   });
 
-  it("ได้ Unauthorized -> ล้าง session ทั้งหมดแล้วไปหน้า /login (ไม่ล็อกอินซ้ำเอง)", async () => {
+  it("ไม่มีรหัสผ่านค้างในเบราว์เซอร์หลังเรียกใด ๆ", async () => {
+    const { api } = await load();
+    await api.post("login", { username: "user-test-1", password: "pw-สมมติ" });
+    expect(JSON.stringify({ ...localStorage })).not.toContain("pw-สมมติ");
+  });
+
+  it("Unauthorized (ไม่ใช่ login) → ลบ session แต่เก็บร่างไว้ แล้วไป /login พร้อมจำหน้าที่จะกลับมา", async () => {
+    localStorage.setItem(`${DRAFT_PREFIX}user-test-1:หอทดสอบ A`, "{}");
     post.mockResolvedValue({ data: { success: false, message: "Unauthorized" } });
-    const { api } = await load(env);
+    const { api } = await load();
     const res = await api.post("getWards");
     expect(res).toEqual({ success: false, message: "Unauthorized" });
-    expect(store.has("user")).toBe(false);
-    expect(store.has("sessionToken")).toBe(false);
-    expect(store.has("cred")).toBe(false);
+    expect(getSession()).toBeNull();
+    expect(localStorage.getItem(`${DRAFT_PREFIX}user-test-1:หอทดสอบ A`)).not.toBeNull();
+    expect(sessionStorage.getItem("bgt_return_to")).toBe("/dashboard?ward=A");
     expect(assign).toHaveBeenCalledWith("/login");
-    expect(post).toHaveBeenCalledTimes(1); // ไม่ส่งซ้ำด้วยรหัสที่เก็บไว้
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("logout ที่ได้ Unauthorized ไม่ต้องเด้งหน้า (ผู้เรียกจัดการเอง)", async () => {
+    post.mockResolvedValue({ data: { success: false, message: "Unauthorized" } });
+    const { api } = await load();
+    await api.post("logout");
+    expect(assign).not.toHaveBeenCalled();
   });
 
   it("อยู่หน้า /login อยู่แล้วไม่สั่งเปลี่ยนหน้าซ้ำ; ข้อผิดพลาดอื่นไม่ล้าง session", async () => {
-    pathname = "/login";
+    vi.stubGlobal("location", { assign, pathname: "/login", search: "" });
     post.mockResolvedValue({ data: { success: false, message: "Unauthorized" } });
-    const { api } = await load(env);
+    const { api } = await load();
     await api.post("getWards");
     expect(assign).not.toHaveBeenCalled();
 
-    installBrowser();
-    store.set("user", JSON.stringify(SAVED_USER));
+    setSession({ token: "tok-saved", user: USER });
     post.mockResolvedValue({ data: { success: false, message: "Forbidden ward" } });
     await api.post("getLastRecord", { ward: "X" });
-    expect(store.has("user")).toBe(true);
-    expect(assign).not.toHaveBeenCalled();
+    expect(getSession()).not.toBeNull();
   });
 
-  it("เครือข่ายล้ม -> success:false ข้อความเดิม", async () => {
+  it("เครือข่ายล้ม → success:false พร้อมรหัส network", async () => {
     post.mockRejectedValue(new Error("boom"));
-    const { api } = await load(env);
-    expect(await api.post("getWards")).toEqual({ success: false, message: "การเชื่อมต่อหลังบ้านผิดพลาด" });
+    const { api } = await load();
+    expect(await api.post("getWards")).toEqual({ success: false, message: "NETWORK_ERROR" });
   });
 });
 
-describe("ไม่ตั้ง NEXT_PUBLIC_BACKEND (= gas) ทำงานเหมือนเดิมทุกอย่าง", () => {
-  const env = { NEXT_PUBLIC_GAS_URL: "fake-gas-id" };
-
-  it("เรียก Apps Script พร้อม username/password จาก cred เหมือนเดิม และไม่ลบ cred", async () => {
-    const { api, isMockMode } = await load(env);
+describe("โหมด mock", () => {
+  it("ไม่เปิดเองเมื่อไม่ตั้ง NEXT_PUBLIC_MOCK (แม้มีค่าเก่า NEXT_PUBLIC_FORCE_MOCK / NEXT_PUBLIC_GAS_URL)", async () => {
+    const { api, isMockMode } = await load({ NEXT_PUBLIC_FORCE_MOCK: "true", NEXT_PUBLIC_GAS_URL: "x" });
     expect(isMockMode).toBe(false);
-    expect(store.get("cred")).toBe("รหัสเก่าที่ค้างอยู่-สมมติ");
     await api.post("getWards");
-    expect(sentUrl()).toBe("https://script.google.com/macros/s/fake-gas-id/exec");
-    expect(sentBody()).toMatchObject({ action: "getWards", username: "nurse1", password: "รหัสเก่าที่ค้างอยู่-สมมติ", sessionToken: "tok-saved" });
-    expect(post.mock.calls[0][2]).toMatchObject({ headers: { "Content-Type": "text/plain;charset=utf-8" } });
+    expect(post).toHaveBeenCalledTimes(1);
   });
 
-  it("Unauthorized จาก Apps Script ไม่ล้าง session และไม่เปลี่ยนหน้าเอง (หน้าเว็บจัดการเอง เหมือนเดิม)", async () => {
-    post.mockResolvedValue({ data: { success: false, message: "Unauthorized" } });
-    const { api } = await load(env);
-    await api.post("getWards");
-    expect(store.has("user")).toBe(true);
-    expect(store.has("cred")).toBe(true);
-    expect(assign).not.toHaveBeenCalled();
-  });
-
-  it("ค่า BACKEND ที่ไม่รู้จัก = gas และไม่ตั้ง GAS_URL = โหมด mock (ไม่เรียกเครือข่าย)", async () => {
-    const odd = await load({ NEXT_PUBLIC_BACKEND: "whatever", NEXT_PUBLIC_GAS_URL: "fake-gas-id" });
-    await odd.api.post("getWards");
-    expect(sentUrl()).toContain("script.google.com");
-
-    post.mockClear();
-    const mock = await load({});
-    expect(mock.isMockMode).toBe(true);
-    await mock.api.post("getWards");
+  it("NEXT_PUBLIC_MOCK=1 เท่านั้นที่เปิด และไม่เรียกเครือข่าย", async () => {
+    const { api, isMockMode } = await load({ NEXT_PUBLIC_MOCK: "1" });
+    expect(isMockMode).toBe(true);
+    const res = await api.post("getWards");
+    expect(res.success).toBe(true);
     expect(post).not.toHaveBeenCalled();
   });
 });

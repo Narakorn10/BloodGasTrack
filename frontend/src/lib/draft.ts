@@ -1,6 +1,7 @@
 // ร่างข้อมูลที่ผู้ใช้กำลังกรอก แยกจากหน้าจอ: ระยะ 2 ให้ OCR เติมค่าลงร่างเดียวกัน (applyReadings)
 // แล้วผ่านหน้ายืนยันเดียวกัน; ทุกช่องบอกที่มาของค่า (manual / previous / ocr)
 import type { BloodGasRecord } from "./types";
+import { bangkokDay } from "./format";
 import { DRAFT_PREFIX, getSession } from "./session";
 
 export type FieldSource = "manual" | "previous" | "ocr";
@@ -35,6 +36,8 @@ export interface RecordDraft {
   waste: Waste;
   comment: string;
   requestId: string;
+  /** เคยส่งด้วย requestId นี้แล้ว (ผลอาจไม่ชัดเจน เช่น timeout); แก้ค่าหลังจากนี้ต้องใช้ requestId ใหม่ */
+  sent?: boolean;
 }
 
 const field = <T,>(value: T | null, source: FieldSource): DraftField<T> => ({ value, source, needsReview: false });
@@ -57,8 +60,23 @@ export function draftFromLastRecord(ward: string, last: BloodGasRecord | null): 
   };
 }
 
+/** แก้ร่างหลังเคยส่งแล้ว = คำขอใหม่: หมุน requestId และล้างเครื่องหมายส่งแล้ว (เซิร์ฟเวอร์ถือ requestId เดิม = คำขอเดิมแม้ค่าต่าง) */
+function touch(d: RecordDraft): RecordDraft {
+  return d.sent ? { ...d, sent: false, requestId: crypto.randomUUID() } : d;
+}
+
+/** ทำเครื่องหมายว่ากำลังส่งด้วย requestId นี้ (ลองซ้ำโดยไม่แก้ค่า ใช้ id เดิม = ไม่บันทึกซ้ำ) */
+export function markDraftSent(d: RecordDraft): RecordDraft {
+  return { ...d, sent: true };
+}
+
+/** แก้ช่องที่ไม่ใช่ช่องอ่านค่า (ธง, Waste, หมายเหตุ) พร้อมกฎหมุน requestId */
+export function editDraft(d: RecordDraft, patch: Partial<Pick<RecordDraft, "reagentPackChanged" | "washPackChanged" | "qcPackChanged" | "deprotein" | "condition" | "waste" | "comment">>): RecordDraft {
+  return { ...touch(d), ...patch };
+}
+
 function withField(d: RecordDraft, key: ReadingKey, value: string | number, source: FieldSource): RecordDraft {
-  return { ...d, [key]: { value, source, needsReview: source === "ocr" } };
+  return { ...touch(d), [key]: { value, source, needsReview: source === "ocr" } };
 }
 
 /** ระยะ 2: เติมค่าที่อ่านได้ลงร่าง; ช่องที่ไม่ได้ค่า (null/undefined/ว่าง) คงเดิม; ocr → needsReview เฉพาะช่องที่ได้ค่า */
@@ -83,10 +101,8 @@ export type ParsedPercent = { ok: true; value: number } | { ok: false; error: st
 
 const PERCENT_FORMAT = "กรุณาใส่ตัวเลข เช่น 85";
 const PERCENT_RANGE = "ต้องอยู่ระหว่าง 0–100";
-// เซิร์ฟเวอร์ (parseAnyNum) ถือค่า 0 < n ≤ 1 เป็นสัดส่วนแล้วคูณ 100 จึงส่ง 1 หรือ 0.5 ไปตรง ๆ ไม่ได้
-const PERCENT_FRACTION = "ค่า 0–1 ระบบจะอ่านเป็นสัดส่วน กรุณาพิมพ์ 0 หรือค่าตั้งแต่ 2 ขึ้นไป";
 
-/** "85%" → 85, "85,5" → 85.5; ไม่ตัดสินเรื่องช่วง 0<n≤1 (ดู validateDraft) */
+/** "85%" → 85, "85,5" → 85.5 */
 export function parsePercent(raw: number | string): ParsedPercent {
   const text = typeof raw === "number" ? String(raw) : raw.trim().replace(/\s*%$/, "").replace(",", ".");
   if (!/^-?\d+(\.\d+)?$/.test(text)) return { ok: false, error: PERCENT_FORMAT };
@@ -114,7 +130,6 @@ export function validateDraft(d: RecordDraft): Partial<Record<ReadingKey, string
     if (isPercentKey(key)) {
       const p = parsePercent(v as number | string);
       if (!p.ok) errors[key] = p.error;
-      else if (p.value > 0 && p.value <= 1) errors[key] = PERCENT_FRACTION;
     } else if (key.endsWith("Expiry")) {
       if (!isRealDate(String(v).trim())) errors[key] = "วันที่ไม่ถูกต้อง";
     } else if (String(v).trim().length > MAX_LOT_LENGTH) {
@@ -122,11 +137,6 @@ export function validateDraft(d: RecordDraft): Partial<Record<ReadingKey, string
     }
   }
   return errors;
-}
-
-/** วันที่ตามเวลาไทย (yyyy-mm-dd) */
-export function bangkokDay(now: Date): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
 
 /** คำเตือนที่ไม่บล็อกการบันทึก (วันหมดอายุที่ผ่านไปแล้ว) */
@@ -174,7 +184,7 @@ export interface DraftChange {
   needsReview: boolean;
 }
 
-const LABEL: Record<ReadingKey, string> = {
+export const READING_LABEL: Record<ReadingKey, string> = {
   reagent: "Reagent (%)", reagentExpiry: "Reagent วันหมดอายุ", reagentLot: "Reagent Lot",
   wash: "Wash (%)", washExpiry: "Wash วันหมดอายุ", washLot: "Wash Lot",
   qc: "QC (%)", qcExpiry: "QC วันหมดอายุ", qcLot: "QC Lot",
@@ -207,7 +217,7 @@ export function diffDraft(d: RecordDraft, last: BloodGasRecord | null): DraftCha
   for (const key of READING_KEYS) {
     const before = last?.[key] === null || last?.[key] === undefined ? "" : String(last[key]);
     const after = effective(d, last, key);
-    if (before !== after) changes.push({ key, label: LABEL[key], before: before || NONE, after: after || NONE, needsReview: d[key].needsReview });
+    if (before !== after) changes.push({ key, label: READING_LABEL[key], before: before || NONE, after: after || NONE, needsReview: d[key].needsReview });
   }
   for (const key of ["reagentPackChanged", "washPackChanged", "qcPackChanged"] as const) {
     if (d[key]) changes.push({ key, label: FLAG_LABEL[key], before: NONE, after: "เปลี่ยนแล้ว", needsReview: false });
@@ -239,7 +249,7 @@ function isRecordDraft(v: unknown, ward: string): v is RecordDraft {
   if (typeof v !== "object" || v === null) return false;
   const d = v as Record<string, unknown>;
   return (
-    d.ward === ward && typeof d.requestId === "string" && typeof d.comment === "string" &&
+    d.ward === ward && typeof d.requestId === "string" && typeof d.comment === "string" && (d.sent === undefined || typeof d.sent === "boolean") &&
     (d.waste === "ทิ้ง Waste" || d.waste === DEFAULT_WASTE) &&
     READING_KEYS.every((k) => isDraftField(d[k])) &&
     ["reagentPackChanged", "washPackChanged", "qcPackChanged", "deprotein", "condition"].every((k) => typeof d[k] === "boolean")
