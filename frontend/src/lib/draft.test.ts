@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BloodGasRecord } from "./types";
 import { DRAFT_PREFIX, setSession } from "./session";
 import {
-  applyReadings, diffDraft, editDraft, markDraftSent, draftFromLastRecord, draftToSavePayload, loadDraftLocally, parsePercent,
+  applyOcrReadings, applyReadings, unreadKeys, diffDraft, editDraft, markDraftSent, draftFromLastRecord, draftToSavePayload, loadDraftLocally, parsePercent,
   saveDraftLocally, setDraftField, validateDraft, warnDraft, DRAFT_TTL_MS,
 } from "./draft";
 
@@ -225,5 +225,30 @@ describe("requestId หมุนเมื่อแก้ค่าหลังเ
     const loaded = loadDraftLocally(WARD)!;
     expect(loaded.sent).toBe(true);
     expect(setDraftField(loaded, "reagent", "70").requestId).not.toBe(sent.requestId);
+  });
+});
+
+describe("applyOcrReadings (หน้าจอถ่ายรูป: ความมั่นใจต่อช่อง)", () => {
+  const ok = (value: number | string) => ({ value, confident: true as const });
+  const doubt = (value: number | string) => ({ value, confident: false as const, reason: "low_confidence" as const });
+
+  it("มั่นใจ → needsReview:false · ไม่มั่นใจแต่มีค่า → needsReview:true · source เป็น ocr ทั้งคู่", () => {
+    const d = applyOcrReadings(draftFromLastRecord(WARD, last), { reagent: ok(72), wash: doubt(55), washExpiry: ok("2026-12-15") });
+    expect(d.reagent).toEqual({ value: 72, source: "ocr", needsReview: false });
+    expect(d.wash).toEqual({ value: 55, source: "ocr", needsReview: true });
+    expect(d.washExpiry).toEqual({ value: "2026-12-15", source: "ocr", needsReview: false });
+  });
+  it("อ่านไม่ได้ (value null) → ไม่แตะช่อง และ unreadKeys บอกช่องนั้น", () => {
+    const readings = { qc: { value: null, confident: false as const, reason: "unread" as const }, reagent: ok(70) };
+    const d = applyOcrReadings(draftFromLastRecord(WARD, last), readings);
+    expect(d.qc).toEqual({ value: 40, source: "previous", needsReview: false });
+    expect(unreadKeys(readings)).toEqual(["qc"]);
+  });
+  it("onlyOcrSourced: คำนวณใหม่เฉพาะช่องที่ยังเป็นค่าจากรูป ช่องที่ผู้ใช้พิมพ์ทับแล้วไม่ถูกแตะ", () => {
+    let d = applyOcrReadings(draftFromLastRecord(WARD, last), { reagent: doubt(90), wash: doubt(55) });
+    d = setDraftField(d, "wash", "58"); // ผู้ใช้แก้เอง
+    d = applyOcrReadings(d, { reagent: ok(90), wash: ok(55) }, { onlyOcrSourced: true });
+    expect(d.reagent).toEqual({ value: 90, source: "ocr", needsReview: false });
+    expect(d.wash).toEqual({ value: "58", source: "manual", needsReview: false });
   });
 });

@@ -2,6 +2,7 @@
 // แล้วผ่านหน้ายืนยันเดียวกัน; ทุกช่องบอกที่มาของค่า (manual / previous / ocr)
 import type { BloodGasRecord } from "./types";
 import { bangkokDay } from "./format";
+import type { FieldReading } from "./ocr/parse";
 import { DRAFT_PREFIX, getSession } from "./session";
 
 export type FieldSource = "manual" | "previous" | "ocr";
@@ -88,6 +89,29 @@ export function applyReadings(d: RecordDraft, readings: Partial<Record<ReadingKe
     next = withField(next, key, typeof v === "number" ? v : String(v), source);
   }
   return next;
+}
+
+/**
+ * ระยะ 2 (หน้าจอถ่ายรูป): เติมค่าที่อ่านจากรูปพร้อมความมั่นใจต่อช่อง
+ * - มั่นใจ → needsReview:false (ป้าย "อ่านจากรูป"; การกดยืนยันในหน้ายืนยันนับเป็นการตรวจ)
+ * - ไม่มั่นใจแต่มีค่า → needsReview:true (บังคับติ๊ก "ตรวจแล้ว")
+ * - ไม่มีค่า (อ่านไม่ได้) → ไม่แตะช่อง (ผู้เรียกแสดงข้อความ "อ่านไม่ได้ กรุณากรอกเอง")
+ * onlyOcrSourced: คำนวณใหม่ (เช่น ผู้ใช้ติ๊ก "เปลี่ยนแพ็ก") เฉพาะช่องที่ยังเป็นค่าจากรูป — ช่องที่ผู้ใช้พิมพ์ทับแล้วไม่ถูกแตะ
+ */
+export function applyOcrReadings(d: RecordDraft, readings: Partial<Record<ReadingKey, FieldReading>>, opts: { onlyOcrSourced?: boolean } = {}): RecordDraft {
+  let next = d;
+  for (const key of READING_KEYS) {
+    const r = readings[key];
+    if (!r || isEmpty(r.value)) continue;
+    if (opts.onlyOcrSourced && next[key].source !== "ocr") continue;
+    next = { ...touch(next), [key]: { value: typeof r.value === "number" ? r.value : String(r.value), source: "ocr", needsReview: !r.confident } };
+  }
+  return next;
+}
+
+/** ช่องที่ระบบพยายามอ่านแต่ไม่ได้ค่า (ไว้แสดง "อ่านไม่ได้ กรุณากรอกเอง") */
+export function unreadKeys(readings: Partial<Record<ReadingKey, FieldReading>>): ReadingKey[] {
+  return READING_KEYS.filter((k) => readings[k] !== undefined && isEmpty(readings[k]?.value));
 }
 
 /** ผู้ใช้พิมพ์เอง: source เป็น manual และถือว่าคนตรวจแล้ว (needsReview:false) */

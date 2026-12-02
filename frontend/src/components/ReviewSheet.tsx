@@ -1,10 +1,12 @@
 "use client";
 
-import { AlertTriangle, ArrowRight } from "lucide-react";
+import { AlertTriangle, ArrowRight, ScanText } from "lucide-react";
 import { useMemo, useState } from "react";
 import { diffDraft, READING_KEYS, READING_LABEL, type ChangeKey, type DraftChange, type ReadingKey, type RecordDraft } from "@/lib/draft";
 import { prettyValue } from "@/lib/format";
+import type { PixelImage } from "@/lib/ocr/pixels";
 import type { BloodGasRecord } from "@/lib/types";
+import { EvidenceImage } from "./ocr/EvidenceImage";
 import { Sheet } from "./ui/Sheet";
 
 interface ReviewSheetProps {
@@ -15,24 +17,41 @@ interface ReviewSheetProps {
   busy: boolean;
   /** ข้อความผิดของการบันทึกครั้งล่าสุด (ว่าง = ไม่มี) */
   error: string;
+  /** ภาพครอปแถบสถานะที่ระบบอ่าน (อยู่ใน memory เท่านั้น) — แสดงบนสุดเสมอเมื่อมีค่าจากรูป */
+  evidence?: PixelImage | null;
   onBack: () => void;
   onConfirm: () => void;
 }
 
-/** หน้ายืนยันก่อนบันทึก: ทุกการบันทึกต้องผ่านหน้านี้; ช่องที่ต้องตรวจ (needsReview) ต้องติ๊กก่อน */
-export function ReviewSheet({ draft, last, warnings, busy, error, onBack, onConfirm }: ReviewSheetProps) {
-  const [checked, setChecked] = useState<ReadonlySet<ChangeKey>>(new Set());
+interface ReviewItem extends DraftChange {
+  fromOcr: boolean;
+  /** ค่าเท่ากับครั้งก่อน (แสดงเพราะมาจากรูป คนต้องเห็นทุกค่าที่ระบบเติม) */
+  unchanged: boolean;
+}
 
-  const items = useMemo<DraftChange[]>(() => {
+/** หน้ายืนยันก่อนบันทึก: ทุกการบันทึกต้องผ่านหน้านี้; ช่องที่ต้องตรวจ (needsReview) ต้องติ๊กก่อน
+ * ค่าจากรูป (source "ocr") แสดงครบทุกช่องเสมอ + ภาพครอป; ถ้าไม่มีภาพ (เช่น ร่างที่กู้จากเครื่อง) ต้องติ๊กตรวจทุกช่องที่มาจากรูป */
+export function ReviewSheet({ draft, last, warnings, busy, error, evidence = null, onBack, onConfirm }: ReviewSheetProps) {
+  const [checked, setChecked] = useState<ReadonlySet<ChangeKey>>(new Set());
+  const ocrKeys = READING_KEYS.filter((k) => draft[k].source === "ocr");
+  const evidenceMissing = ocrKeys.length > 0 && !evidence;
+
+  const items = useMemo<ReviewItem[]>(() => {
     const changes = diffDraft(draft, last);
-    const listed = new Set(changes.map((c) => c.key));
-    // ช่องที่ต้องตรวจแต่ค่าเท่าเดิม ก็ต้องแสดงให้คนยืนยัน
-    const unchangedReview = READING_KEYS.filter((k) => draft[k].needsReview && !listed.has(k)).map<DraftChange>((k) => {
-      const v = String(draft[k].value ?? "");
-      return { key: k, label: READING_LABEL[k], before: v, after: v, needsReview: true };
+    const listed = new Set<ChangeKey>(changes.map((c) => c.key));
+    const forced = (k: ReadingKey) => draft[k].needsReview || (draft[k].source === "ocr" && evidenceMissing);
+    const changed = changes.map<ReviewItem>((c) => {
+      const isReading = (READING_KEYS as readonly string[]).includes(c.key);
+      const k = c.key as ReadingKey;
+      return { ...c, needsReview: isReading ? forced(k) : c.needsReview, fromOcr: isReading && draft[k].source === "ocr", unchanged: false };
     });
-    return [...changes, ...unchangedReview];
-  }, [draft, last]);
+    // ช่องจากรูปที่ค่าเท่าเดิม ก็ต้องแสดงให้คนเห็น (และช่องที่ต้องตรวจแต่ค่าเท่าเดิม)
+    const rest = READING_KEYS.filter((k) => !listed.has(k) && (draft[k].source === "ocr" || draft[k].needsReview)).map<ReviewItem>((k) => {
+      const v = String(draft[k].value ?? "").trim();
+      return { key: k, label: READING_LABEL[k], before: v, after: v, needsReview: forced(k), fromOcr: draft[k].source === "ocr", unchanged: true };
+    });
+    return [...changed, ...rest];
+  }, [draft, last, evidenceMissing]);
 
   const pending = items.filter((i) => i.needsReview && !checked.has(i.key)).length;
   const warningList = Object.entries(warnings) as [ReadingKey, string][];
@@ -47,18 +66,45 @@ export function ReviewSheet({ draft, last, warnings, busy, error, onBack, onConf
 
   return (
     <Sheet title="ตรวจก่อนบันทึก" subtitle={draft.ward} busy={busy} error={error} confirmDisabled={pending > 0} onBack={onBack} onConfirm={onConfirm}>
+      {evidence && ocrKeys.length > 0 && (
+        <figure className="flex flex-col gap-1.5">
+          <EvidenceImage image={evidence} label="ภาพแถบสถานะที่ระบบอ่านค่า" />
+          <figcaption className="text-sm text-muted-foreground">ภาพที่ระบบอ่านค่า (เฉพาะแถบสถานะ ไม่เก็บไว้) — เทียบกับค่าด้านล่างก่อนยืนยัน</figcaption>
+        </figure>
+      )}
+      {evidenceMissing && (
+        <p className="flex items-start gap-2 rounded-control border border-warn bg-warn-soft px-3.5 py-2.5 text-warn">
+          <AlertTriangle aria-hidden size={18} className="mt-1 shrink-0" />
+          <span>ไม่มีภาพประกอบ (ระบบไม่เก็บรูปไว้) ตรวจค่าที่อ่านจากรูปกับหน้าจอเครื่องแล้วติ๊ก "ตรวจแล้ว" ทุกช่อง</span>
+        </p>
+      )}
       {items.length === 0 ? (
         <p className="rounded-control bg-muted px-4 py-3">ไม่มีค่าเปลี่ยน กดยืนยันเพื่อบันทึกว่าตรวจแล้ว</p>
       ) : (
         <ul className="flex flex-col gap-3">
           {items.map((c) => (
             <li key={c.key} aria-label={c.label} className={c.needsReview ? "rounded-control border-2 border-warn bg-warn-soft p-3" : "rounded-control border border-border p-3"}>
-              <p className="text-sm font-semibold text-muted-foreground">{c.label}</p>
-              <p className="flex flex-wrap items-center gap-2 text-lg">
-                <span className="text-muted-foreground line-through decoration-1">{prettyValue(c.before)}</span>
-                <ArrowRight aria-hidden size={18} className="shrink-0 text-muted-foreground" />
-                <span className="font-semibold tabular-nums">{prettyValue(c.after)}</span>
+              <p className="flex items-center justify-between gap-2 text-sm font-semibold text-muted-foreground">
+                <span>{c.label}</span>
+                {c.fromOcr && (
+                  <span className="inline-flex items-center gap-1 rounded-control bg-primary-soft px-2 py-0.5 text-primary">
+                    <ScanText aria-hidden size={14} />
+                    อ่านจากรูป
+                  </span>
+                )}
               </p>
+              {c.unchanged ? (
+                <p className="flex flex-wrap items-baseline gap-2 text-lg">
+                  <span className="font-semibold tabular-nums">{prettyValue(c.after)}</span>
+                  <span className="text-sm text-muted-foreground">เท่าค่าครั้งก่อน</span>
+                </p>
+              ) : (
+                <p className="flex flex-wrap items-center gap-2 text-lg">
+                  <span className="text-muted-foreground line-through decoration-1">{prettyValue(c.before)}</span>
+                  <ArrowRight aria-hidden size={18} className="shrink-0 text-muted-foreground" />
+                  <span className="font-semibold tabular-nums">{prettyValue(c.after)}</span>
+                </p>
+              )}
               {c.needsReview && (
                 <label className="mt-2 flex min-h-11 items-center gap-3 font-semibold text-warn">
                   <input type="checkbox" aria-label={`ตรวจแล้ว ${c.label}`} className="size-5 accent-primary" checked={checked.has(c.key)} onChange={() => toggle(c.key)} />
