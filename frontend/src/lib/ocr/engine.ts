@@ -88,7 +88,20 @@ export function encodeBmp(img: PixelImage): Uint8Array {
   return out;
 }
 
+/** ดึงไฟล์ที่ engine ต้องใช้ล่วงหน้า (ได้ผลทันทีเมื่อ 404/เน็ตหลุด และอุ่นแคชของเบราว์เซอร์ให้ worker) — ล้ม = โยน error */
+export async function browserPreflight(urls: readonly string[]): Promise<void> {
+  await Promise.all(
+    urls.map(async (u) => {
+      const r = await fetch(u, { cache: "force-cache" });
+      if (!r.ok) throw new Error("preflight_failed");
+      await r.arrayBuffer(); // อ่านให้ครบ เพื่อให้ถูกเก็บลงแคช (ไม่เก็บข้อมูลไว้ต่อ)
+    }),
+  );
+}
+
 export interface OcrEngineOptions {
+  /** ตรวจไฟล์ก่อนสร้าง worker; ค่าเริ่มต้น: browserPreflight เมื่อใช้ในเบราว์เซอร์จริง (ไม่ใช้เมื่อใส่ createWorker/nodeLangDir) */
+  preflight?: (urls: readonly string[]) => Promise<void>;
   createWorker?: CreateWorker;
   /** ใช้ใน Node เท่านั้น (ocr-eval/test:ocr): โฟลเดอร์ไฟล์ภาษาในดิสก์ — Node ใช้ worker/core จาก node_modules เอง */
   nodeLangDir?: string;
@@ -96,6 +109,14 @@ export interface OcrEngineOptions {
 
 export async function createOcrEngine(opts: OcrEngineOptions = {}): Promise<OcrEngine> {
   if (!browserSupportsWasmSimd()) throw new OcrEngineError("wasm_unsupported"); // ก่อนโหลดไฟล์ 5 MB
+  const preflight = opts.preflight ?? (opts.createWorker || opts.nodeLangDir ? undefined : browserPreflight);
+  if (preflight) {
+    try {
+      await preflight([OCR_ASSET_PATHS.worker, OCR_ASSET_PATHS.core.replace(/\.js$/, ".wasm"), `${OCR_ASSET_PATHS.lang}/eng.traineddata.gz`]);
+    } catch {
+      throw new OcrEngineError("worker_load_failed"); // ไม่เอาข้อความเดิมมา
+    }
+  }
   const create = opts.createWorker ?? ((await import("tesseract.js")).createWorker as unknown as CreateWorker);
   // errorHandler ของ Tesseract: ข้อผิดพลาดตอนโหลด core/.wasm/ภาษา มาทางนี้แล้ว promise ของ createWorker "ค้าง" ไม่ reject
   // (เช่น .wasm ได้ 404) → ใช้มันตัดสินทันทีโดยแปลงเป็นรหัสชนิด ไม่เก็บ/ส่งต่อข้อความดิบ (อาจมีพาธ/ค่าที่อ่านได้) และไม่ log

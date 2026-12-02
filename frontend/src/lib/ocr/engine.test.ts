@@ -178,6 +178,36 @@ describe("ข้อผิดพลาดของ engine (แยกชนิด�
     expect(worker.terminate).toHaveBeenCalledTimes(1);
   });
 
+  it("ตรวจไฟล์ก่อนสร้าง worker (preflight): ไฟล์ใดโหลดไม่ได้ → worker_load_failed ทันที ไม่สร้าง worker", async () => {
+    const create = vi.fn();
+    const preflight = vi.fn(async () => { throw new Error("404 secret-path"); });
+    const err = await createOcrEngine({ createWorker: create as never, preflight }).catch((e: unknown) => e);
+    expect((err as OcrEngineError).code).toBe("worker_load_failed");
+    expect((err as OcrEngineError).message).toBe("worker_load_failed");
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("preflight ตรวจ 3 ไฟล์ที่ต้องใช้ (worker, .wasm ข้างไฟล์ core, ภาษา) จากเว็บตัวเองเท่านั้น", async () => {
+    const preflight = vi.fn(async () => undefined);
+    const { worker } = fakeWorker();
+    await createOcrEngine({ createWorker: (async () => worker) as never, preflight });
+    expect(preflight).toHaveBeenCalledWith(["/ocr/worker.min.js", "/ocr/tesseract-core-simd-lstm.wasm", "/ocr/eng.traineddata.gz"]);
+  });
+
+  it("browserPreflight: คำตอบไม่ ok (404) หรือเครือข่ายล้ม → โยน; ok ทั้งหมด → ผ่านและอ่านเนื้อให้ครบ (ให้แคชของเบราว์เซอร์เก็บ)", async () => {
+    const { browserPreflight } = await import("./engine");
+    const ok = (body: number) => ({ ok: true, arrayBuffer: vi.fn(async () => new ArrayBuffer(body)) });
+    const good = vi.fn(async () => ok(3));
+    vi.stubGlobal("fetch", good);
+    await expect(browserPreflight(["/a", "/b"])).resolves.toBeUndefined();
+    expect(good).toHaveBeenCalledWith("/a", { cache: "force-cache" });
+    vi.stubGlobal("fetch", vi.fn(async (u: string) => (u === "/b" ? { ok: false, status: 404 } : ok(1))));
+    await expect(browserPreflight(["/a", "/b"])).rejects.toThrow();
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+    await expect(browserPreflight(["/a"])).rejects.toThrow();
+    vi.unstubAllGlobals();
+  });
+
   it("recognize ล้ม → recognize_failed (ไม่เอาข้อความเดิมที่อาจมีค่าที่อ่านมาใส่) และ worker ยังถูก terminate ได้", async () => {
     const { worker } = fakeWorker();
     worker.recognize.mockRejectedValueOnce(new Error(`bad text "81" at ${SECRET}`));
