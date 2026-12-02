@@ -97,17 +97,26 @@ export interface OcrEngineOptions {
 export async function createOcrEngine(opts: OcrEngineOptions = {}): Promise<OcrEngine> {
   if (!browserSupportsWasmSimd()) throw new OcrEngineError("wasm_unsupported"); // ก่อนโหลดไฟล์ 5 MB
   const create = opts.createWorker ?? ((await import("tesseract.js")).createWorker as unknown as CreateWorker);
-  // errorHandler ของ Tesseract: กลืนเงียบ (ข้อความดิบอาจมีพาธ/ค่าที่อ่านได้) — ข้อผิดพลาดจริงมาทาง promise แล้วแปลงเป็น OcrEngineError ด้านล่าง
-  const common = { cacheMethod: "none", logger: () => undefined, errorHandler: () => undefined };
+  // errorHandler ของ Tesseract: ข้อผิดพลาดตอนโหลด core/.wasm/ภาษา มาทางนี้แล้ว promise ของ createWorker "ค้าง" ไม่ reject
+  // (เช่น .wasm ได้ 404) → ใช้มันตัดสินทันทีโดยแปลงเป็นรหัสชนิด ไม่เก็บ/ส่งต่อข้อความดิบ (อาจมีพาธ/ค่าที่อ่านได้) และไม่ log
+  let failLoad: (code: OcrErrorCode) => void = () => undefined;
+  const loadFailed = new Promise<never>((_, reject) => { failLoad = (code) => reject(new OcrEngineError(code)); });
+  loadFailed.catch(() => undefined); // กัน unhandled rejection เมื่อไม่มีใครรออยู่แล้ว
+  const common = { cacheMethod: "none", logger: () => undefined, errorHandler: (e: unknown) => failLoad(classifyLoadError(e)) };
   // เบราว์เซอร์: OEM 1 = LSTM อย่างเดียว; workerBlobURL:false ให้ new Worker("/ocr/worker.min.js") ตรง ๆ (CSP worker-src 'self' พอ)
   let worker: OcrWorkerLike;
+  let settled = false; // ล้มไปแล้ว: worker ที่เสร็จทีหลังต้องถูกปิด
   try {
-    worker = await create("eng", 1, opts.nodeLangDir
+    const creating = create("eng", 1, opts.nodeLangDir
       ? { ...common, langPath: opts.nodeLangDir }
       : { ...common, workerPath: OCR_ASSET_PATHS.worker, corePath: OCR_ASSET_PATHS.core, langPath: OCR_ASSET_PATHS.lang, workerBlobURL: false });
+    creating.then((w) => { if (settled) void w.terminate().catch(() => undefined); }, () => undefined);
+    worker = await Promise.race([creating, loadFailed]);
   } catch (e) {
-    throw new OcrEngineError(classifyLoadError(e));
+    settled = true;
+    throw e instanceof OcrEngineError ? e : new OcrEngineError(classifyLoadError(e));
   }
+  failLoad = () => undefined; // โหลดเสร็จแล้ว: ข้อผิดพลาดหลังจากนี้มาทาง promise ของ recognize
   let whitelist = "";
   try {
     await worker.setParameters({ tessedit_pageseg_mode: PSM_SINGLE_LINE, user_defined_dpi: "300" });

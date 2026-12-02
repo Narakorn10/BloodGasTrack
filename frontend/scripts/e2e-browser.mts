@@ -48,10 +48,11 @@ const shot = async (page: { screenshot: (o: object) => Promise<unknown> }, name:
 const browser = await chromium.launch({ args: ["--no-sandbox"] });
 const session = { token: "mock", user: { username: "admin", fullName: "ผู้ใช้ทดสอบ (Mock)", role: "admin", company: "", wards: ["หอทดสอบ A"] } };
 
-async function newPage(opts: { blockWorker?: boolean } = {}) {
+async function newPage(opts: { blockWorker?: boolean; wasm404?: boolean } = {}) {
   const ctx = await browser.newContext({ viewport: { width: Number(process.env.E2E_WIDTH ?? 390), height: 844 }, deviceScaleFactor: 2, locale: "th-TH", timezoneId: "Asia/Bangkok" });
   await ctx.addInitScript((s: unknown) => localStorage.setItem("bgt_session", JSON.stringify(s)), session);
   if (opts.blockWorker) await ctx.route("**/ocr/worker.min.js", (r: { abort: () => void }) => r.abort());
+  if (opts.wasm404) await ctx.route("**/*.wasm", (r: { fulfill: (o: object) => void }) => r.fulfill({ status: 404, body: "not found" }));
   const page = await ctx.newPage();
   const log = { violations: [] as string[], requests: [] as { url: string; method: string; bytes: number; type: string }[], workers: [] as string[], consoleTexts: [] as string[] };
   page.on("console", (m: { text: () => string }) => {
@@ -164,6 +165,40 @@ async function readPhoto(page: any, bytes: Uint8Array, tag: string) {
   await page.waitForTimeout(600);
   ok((await page.locator('[role="dialog"] >> text=ตรวจก่อนบันทึก').count()) === 1, "กรอกเองและเปิดหน้ายืนยันได้ตามปกติหลังอ่านล้ม");
   await shot(page, "failure-1-manual-ok");
+  await ctx.close();
+}
+
+// ---- 3b) ไฟล์ .wasm ได้ 404 (เน็ตหลุด/ไฟล์หาย) → ต้องบอกว่า "โหลดไม่สำเร็จ" ไม่ใช่ "เครื่องไม่รองรับ" ----
+{
+  const { page, ctx } = await newPage({ wasm404: true });
+  await page.goto(`${BASE}/dashboard/record`);
+  await page.waitForSelector("text=ถ่ายรูปหน้าจอ");
+  await page.setInputFiles('input[type="file"]', { name: "synthetic.jpg", mimeType: "image/jpeg", buffer: Buffer.from(photos.landscape) });
+  await page.click('button:has-text("ใช้กรอบนี้")');
+  await page.waitForSelector('[role="dialog"]', { state: "detached", timeout: 60000 });
+  const msg = (await page.locator('[role="alert"]').first().textContent()) ?? "";
+  ok(/โหลดตัวอ่านรูปไม่สำเร็จ/.test(msg) && !/ไม่รองรับ/.test(msg), ".wasm ได้ 404 → ผู้ใช้เห็น “โหลดไม่สำเร็จ” (ไม่ใช่ “ไม่รองรับ”)", msg);
+  await shot(page, "wasm404-message");
+  await ctx.close();
+}
+
+// ---- 3c) หน้าต่างวางกรอบ: Tab ไม่หลุดไปฟอร์มด้านหลัง (inert) ----
+{
+  const { page, ctx } = await newPage();
+  await page.goto(`${BASE}/dashboard/record`);
+  await page.waitForSelector("text=ถ่ายรูปหน้าจอ");
+  await page.setInputFiles('input[type="file"]', { name: "synthetic.jpg", mimeType: "image/jpeg", buffer: Buffer.from(photos.landscape) });
+  await page.waitForSelector('button:has-text("ใช้กรอบนี้")');
+  const outside: string[] = [];
+  for (let i = 0; i < 25; i++) {
+    await page.keyboard.press("Tab");
+    const inDialog = await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'));
+    if (!inDialog) outside.push(await page.evaluate(() => document.activeElement?.tagName ?? "?"));
+  }
+  ok(outside.every((t) => t === "BODY"), "กด Tab 25 ครั้ง โฟกัสไม่หลุดไปฟอร์มด้านหลังหน้าต่างวางกรอบ", outside.join(","));
+  await page.keyboard.press("Escape");
+  await page.waitForSelector('[role="dialog"]', { state: "detached" });
+  ok((await page.evaluate(() => !document.querySelector("[inert]"))), "ปิดหน้าต่างแล้ว inert ถูกปลด");
   await ctx.close();
 }
 

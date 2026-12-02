@@ -146,6 +146,38 @@ describe("ข้อผิดพลาดของ engine (แยกชนิด�
     }
   });
 
+  it("Tesseract รายงานข้อผิดพลาดตอนโหลดผ่าน errorHandler แล้ว promise ค้าง (เช่น .wasm 404) → engine ต้องล้มทันที ไม่รอ timeout", async () => {
+    const create = vi.fn((_l: string, _o: number, opts: { errorHandler: (e: unknown) => void }) => {
+      setTimeout(() => opts.errorHandler(new Error("both async and sync fetching of the wasm failed")), 5);
+      return new Promise(() => undefined); // ค้างตลอดกาลเหมือนของจริง
+    });
+    const err = await createOcrEngine({ createWorker: create as never }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(OcrEngineError);
+    expect((err as OcrEngineError).code).toBe("worker_load_failed");
+  });
+
+  it("errorHandler ตอนโหลดที่เป็น compile/SIMD error → wasm_unsupported", async () => {
+    const create = (_l: string, _o: number, opts: { errorHandler: (e: unknown) => void }) => {
+      setTimeout(() => opts.errorHandler("CompileError: WebAssembly.instantiate(): invalid opcode"), 5);
+      return new Promise(() => undefined);
+    };
+    const err = await createOcrEngine({ createWorker: create as never }).catch((e: unknown) => e);
+    expect((err as OcrEngineError).code).toBe("wasm_unsupported");
+  });
+
+  it("worker ที่เสร็จทีหลังหลังล้มไปแล้ว ถูก terminate ทิ้ง (ไม่ค้าง)", async () => {
+    const { worker } = fakeWorker();
+    let finish!: () => void;
+    const create = (_l: string, _o: number, opts: { errorHandler: (e: unknown) => void }) => {
+      setTimeout(() => opts.errorHandler(new Error("Failed to fetch")), 5);
+      return new Promise((r) => { finish = () => r(worker); });
+    };
+    await createOcrEngine({ createWorker: create as never }).catch(() => undefined);
+    finish();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(worker.terminate).toHaveBeenCalledTimes(1);
+  });
+
   it("recognize ล้ม → recognize_failed (ไม่เอาข้อความเดิมที่อาจมีค่าที่อ่านมาใส่) และ worker ยังถูก terminate ได้", async () => {
     const { worker } = fakeWorker();
     worker.recognize.mockRejectedValueOnce(new Error(`bad text "81" at ${SECRET}`));
