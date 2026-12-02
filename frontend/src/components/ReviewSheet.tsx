@@ -25,6 +25,8 @@ interface ReviewSheetProps {
 
 interface ReviewItem extends DraftChange {
   fromOcr: boolean;
+  /** ระบบอ่านจากรูปไม่ได้ ยังเป็นค่าเดิมของครั้งก่อน */
+  unread: boolean;
   /** ค่าเท่ากับครั้งก่อน (แสดงเพราะมาจากรูป คนต้องเห็นทุกค่าที่ระบบเติม) */
   unchanged: boolean;
 }
@@ -39,16 +41,16 @@ export function ReviewSheet({ draft, last, warnings, busy, error, evidence = nul
   const items = useMemo<ReviewItem[]>(() => {
     const changes = diffDraft(draft, last);
     const listed = new Set<ChangeKey>(changes.map((c) => c.key));
-    const forced = (k: ReadingKey) => draft[k].needsReview || (draft[k].source === "ocr" && evidenceMissing);
+    const forced = (k: ReadingKey) => draft[k].needsReview || draft[k].unread === true || (draft[k].source === "ocr" && evidenceMissing);
     const changed = changes.map<ReviewItem>((c) => {
       const isReading = (READING_KEYS as readonly string[]).includes(c.key);
       const k = c.key as ReadingKey;
-      return { ...c, needsReview: isReading ? forced(k) : c.needsReview, fromOcr: isReading && draft[k].source === "ocr", unchanged: false };
+      return { ...c, needsReview: isReading ? forced(k) : c.needsReview, fromOcr: isReading && draft[k].source === "ocr", unread: isReading && draft[k].unread === true, unchanged: false };
     });
     // ช่องจากรูปที่ค่าเท่าเดิม ก็ต้องแสดงให้คนเห็น (และช่องที่ต้องตรวจแต่ค่าเท่าเดิม)
-    const rest = READING_KEYS.filter((k) => !listed.has(k) && (draft[k].source === "ocr" || draft[k].needsReview)).map<ReviewItem>((k) => {
+    const rest = READING_KEYS.filter((k) => !listed.has(k) && (draft[k].source === "ocr" || draft[k].needsReview || draft[k].unread)).map<ReviewItem>((k) => {
       const v = String(draft[k].value ?? "").trim();
-      return { key: k, label: READING_LABEL[k], before: v, after: v, needsReview: forced(k), fromOcr: draft[k].source === "ocr", unchanged: true };
+      return { key: k, label: READING_LABEL[k], before: v, after: v, needsReview: forced(k), fromOcr: draft[k].source === "ocr", unread: draft[k].unread === true, unchanged: true };
     });
     return [...changed, ...rest];
   }, [draft, last, evidenceMissing]);
@@ -105,10 +107,16 @@ export function ReviewSheet({ draft, last, warnings, busy, error, evidence = nul
                   <span className="font-semibold tabular-nums">{prettyValue(c.after)}</span>
                 </p>
               )}
+              {c.unread && (
+                <p className="mt-1 flex items-start gap-2 font-semibold text-warn">
+                  <AlertTriangle aria-hidden size={18} className="mt-0.5 shrink-0" />
+                  อ่านจากรูปไม่ได้ — ยังเป็นค่าเดิม (ครั้งก่อน) ถ้าไม่ถูกให้กลับไปแก้
+                </p>
+              )}
               {c.needsReview && (
                 <label className="mt-2 flex min-h-11 items-center gap-3 font-semibold text-warn">
                   <input type="checkbox" aria-label={`ตรวจแล้ว ${c.label}`} className="size-5 accent-primary" checked={checked.has(c.key)} onChange={() => toggle(c.key)} />
-                  <span aria-hidden>ตรวจแล้ว</span>
+                  <span aria-hidden>{c.unread ? "ยืนยันใช้ค่าเดิม" : "ตรวจแล้ว"}</span>
                 </label>
               )}
             </li>

@@ -151,4 +151,26 @@ describe("ReviewSheet: ค่าจากรูป (OCR)", () => {
     expect(screen.queryByRole("img", { name: /แถบสถานะ/ })).toBeNull();
     expect(screen.queryByText("อ่านจากรูป")).toBeNull();
   });
+
+  it("ช่องที่อ่านจากรูปไม่ได้ (ยังเป็นค่าเดิม) → แสดงในหน้ายืนยันพร้อมข้อความชัด และบังคับติ๊กก่อนบันทึก (ไม่บันทึกค่าเก่าเงียบ ๆ)", async () => {
+    const d = applyOcrReadings(draftFromLastRecord(WARD, last), { reagent: ok(80), wash: { value: null, confident: false, reason: "unread" } });
+    const { onConfirm } = setup(d, { evidence: strip });
+    const item = screen.getByRole("listitem", { name: "Wash (%)" });
+    expect(within(item).getByText(/อ่านจากรูปไม่ได้ — ยังเป็นค่าเดิม/)).toBeTruthy();
+    expect(within(item).getByText("60")).toBeTruthy();
+    const confirm = screen.getByRole("button", { name: "ยืนยันบันทึก" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    await userEvent.setup().click(within(item).getByRole("checkbox", { name: "ตรวจแล้ว Wash (%)" }));
+    expect(confirm.disabled).toBe(false);
+    await userEvent.setup().click(confirm);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("ช่องที่อ่านไม่ได้แล้วผู้ใช้กรอกเอง → เป็นค่าที่เปลี่ยนตามปกติ ไม่มีข้อความอ่านไม่ได้ ไม่ต้องติ๊ก", () => {
+    let d = applyOcrReadings(draftFromLastRecord(WARD, last), { wash: { value: null, confident: false, reason: "unread" } });
+    d = setDraftField(d, "wash", "55");
+    setup(d, { evidence: strip });
+    expect(screen.queryByText(/อ่านจากรูปไม่ได้/)).toBeNull();
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+  });
 });

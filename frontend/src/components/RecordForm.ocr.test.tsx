@@ -84,13 +84,37 @@ describe("RecordForm + ถ่ายรูปหน้าจอ", () => {
     expect(screen.getAllByText("อ่านจากรูป").length).toBeGreaterThanOrEqual(6);
   });
 
-  it("ค่าอ่านไม่ได้ → ช่องเดิมคงไว้ + ข้อความใต้ช่อง 'อ่านไม่ได้ กรุณากรอกเอง' และหายเมื่อผู้ใช้พิมพ์เอง", async () => {
+  it("ค่าอ่านไม่ได้ → ช่องเดิมคงไว้ + ข้อความใต้ช่อง และหายเมื่อผู้ใช้พิมพ์เอง", async () => {
     const { read, u } = open([...SAME.filter((c) => c.key !== "qcPct"), cell("qcPct", "")]);
     await read();
     expect(pct("QC เหลือ (%)").value).toBe("40");
-    expect(screen.getByText("อ่านไม่ได้ กรุณากรอกเอง")).toBeTruthy();
+    expect(screen.getByText(/อ่านไม่ได้ ยังเป็นค่าเดิม กรุณากรอกเอง/)).toBeTruthy();
     await u.type(pct("QC เหลือ (%)"), "1");
-    expect(screen.queryByText("อ่านไม่ได้ กรุณากรอกเอง")).toBeNull();
+    expect(screen.queryByText(/อ่านไม่ได้ ยังเป็นค่าเดิม/)).toBeNull();
+  });
+
+  it("ช่องที่อ่านไม่ได้ต้องไปโผล่ในหน้ายืนยันและบังคับติ๊ก (Wash 59→อ่านไม่ออก ต้องไม่ถูกบันทึกเป็น 60 เงียบ ๆ)", async () => {
+    const { read, u } = open([...SAME.filter((c) => c.key !== "washPct"), cell("washPct", "")]);
+    await read();
+    await u.click(screen.getByRole("button", { name: "ตรวจและบันทึก" }));
+    const dialog = screen.getByRole("dialog");
+    const item = within(dialog).getByRole("listitem", { name: "Wash (%)" });
+    expect(within(item).getByText(/อ่านจากรูปไม่ได้ — ยังเป็นค่าเดิม/)).toBeTruthy();
+    const confirm = within(dialog).getByRole("button", { name: "ยืนยันบันทึก" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    await u.click(within(item).getByRole("checkbox"));
+    expect(confirm.disabled).toBe(false);
+  });
+
+  it("ไม่เขียนทับค่าที่ผู้ใช้พิมพ์เองก่อนอ่านรูป และบอกผู้ใช้ว่าข้ามกี่ช่อง", async () => {
+    const { read, u } = open([cell("washPct", "81"), cell("reagentPct", "78"), cell("qcPct", "40"), cell("washDate", "15.12"), cell("reagentDate", "20.12"), cell("qcDate", "02.01")]);
+    await u.clear(pct("Reagent เหลือ (%)"));
+    await u.type(pct("Reagent เหลือ (%)"), "77");
+    await read();
+    expect(pct("Reagent เหลือ (%)").value).toBe("77");
+    expect(pct("Reagent เหลือ (%)").dataset.source).toBe("manual");
+    expect(pct("Wash เหลือ (%)").value).toBe("81");
+    expect(screen.getByText(/ไม่เขียนทับ 1 ช่องที่พิมพ์เองไว้แล้ว/)).toBeTruthy();
   });
 
   it("ผู้ใช้แก้ค่าที่อ่านจากรูป → กลายเป็น manual", async () => {

@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 import { api } from "@/lib/api";
 import {
-  applyOcrReadings, clearDraftLocally, draftFromLastRecord, draftToSavePayload, editDraft, markDraftSent, READING_KEYS, saveDraftLocally, setDraftField, unreadKeys, validateDraft, warnDraft,
+  applyOcrReadings, clearDraftLocally, draftFromLastRecord, draftToSavePayload, editDraft, markDraftSent, READING_KEYS, saveDraftLocally, setDraftField, validateDraft, warnDraft,
   type ReadingKey, type RecordDraft, type Waste,
 } from "@/lib/draft";
 import { bangkokDay } from "@/lib/format";
@@ -45,7 +45,7 @@ interface RecordFormProps {
 const hasOtherValues = (d: RecordDraft) => d.comment !== "" || d.waste !== "ไม่ได้ทิ้ง Waste" || FLAGS.some((f) => d[f.key]);
 
 const PACK_FLAGS: readonly Flag[] = ["reagentPackChanged", "washPackChanged", "qcPackChanged"];
-const UNREAD_NOTE = "อ่านไม่ได้ กรุณากรอกเอง";
+const UNREAD_NOTE = "อ่านไม่ได้ ยังเป็นค่าเดิม กรุณากรอกเอง (หรือยืนยันค่าเดิมในหน้ายืนยัน)";
 const DOUBT_NOTE = "ไม่มั่นใจค่านี้ กรุณาตรวจกับหน้าจอเครื่อง";
 
 export function RecordForm({ ward, last, initialDraft = null, ocrDeps }: RecordFormProps) {
@@ -60,6 +60,7 @@ export function RecordForm({ ward, last, initialDraft = null, ocrDeps }: RecordF
   const [saveError, setSaveError] = useState("");
   // ผลอ่านดิบจากรูป + ภาพครอปแถบสถานะ: อยู่ใน memory เท่านั้น (ไม่ลง storage) หายเมื่อทิ้งร่าง/บันทึก/ออกจากหน้า
   const [ocr, setOcr] = useState<OcrCaptureResult | null>(null);
+  const [skippedManual, setSkippedManual] = useState(0);
 
   const errors = validateDraft(draft);
   const ocrReadings = (d: RecordDraft, result: OcrCaptureResult) =>
@@ -70,8 +71,10 @@ export function RecordForm({ ward, last, initialDraft = null, ocrDeps }: RecordF
     });
   const warnings: Partial<Record<ReadingKey, string>> = { ...warnDraft(draft) };
   if (ocr) {
-    for (const k of unreadKeys(ocrReadings(draft, ocr))) if (draft[k].source !== "manual") warnings[k] = UNREAD_NOTE;
-    for (const k of READING_KEYS) if (draft[k].source === "ocr" && draft[k].needsReview) warnings[k] = DOUBT_NOTE;
+    for (const k of READING_KEYS) {
+      if (draft[k].unread) warnings[k] = UNREAD_NOTE;
+      else if (draft[k].source === "ocr" && draft[k].needsReview) warnings[k] = DOUBT_NOTE;
+    }
   }
 
   // ทุกครั้งที่ผู้ใช้แก้ เก็บร่างไว้ในเครื่อง (ผูกกับชื่อผู้ใช้) กันข้อมูลหายเมื่อ session หมดอายุ
@@ -81,8 +84,11 @@ export function RecordForm({ ward, last, initialDraft = null, ocrDeps }: RecordF
   }
 
   function onOcrRead(result: OcrCaptureResult) {
+    const readings = ocrReadings(draft, result);
+    // ช่องที่ผู้ใช้พิมพ์เองแล้วไม่ถูกเขียนทับ: นับไว้บอกผู้ใช้
+    setSkippedManual(READING_KEYS.filter((k) => readings[k] && draft[k].source === "manual" && draft[k].value !== null && String(draft[k].value).trim() !== "").length);
     setOcr(result);
-    commit(applyOcrReadings(draft, ocrReadings(draft, result)));
+    commit(applyOcrReadings(draft, readings));
   }
 
   // ติ๊ก/เอาติ๊ก "เปลี่ยนแพ็ก" หลังอ่านรูป → คำนวณความมั่นใจของช่องที่ยังเป็นค่าจากรูปใหม่ (กฎ "% กระโดด")
@@ -151,6 +157,7 @@ export function RecordForm({ ward, last, initialDraft = null, ocrDeps }: RecordF
       {ocr && (
         <p role="status" className="rounded-control bg-primary-soft px-4 py-3">
           เติมค่าจากรูปแล้ว ตรวจค่าด้านล่างให้ตรงกับหน้าจอเครื่อง ช่องที่อ่านไม่ได้หรือไม่มั่นใจมีข้อความเตือน แล้วกด “ตรวจและบันทึก”
+          {skippedManual > 0 && ` (ไม่เขียนทับ ${skippedManual} ช่องที่พิมพ์เองไว้แล้ว)`}
         </p>
       )}
 

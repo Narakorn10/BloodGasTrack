@@ -12,6 +12,8 @@ export interface DraftField<T> {
   value: T | null;
   source: FieldSource;
   needsReview: boolean;
+  /** ระบบอ่านช่องนี้จากรูปแล้วไม่ได้ค่า: ยังเป็นค่าเดิมของครั้งก่อน ต้องให้คนยืนยันหรือกรอกใหม่ก่อนบันทึก */
+  unread?: boolean;
 }
 
 /** ช่อง % เก็บข้อความที่พิมพ์ไว้ตามจริง (เช่น "85%") จนกว่าจะส่ง */
@@ -102,16 +104,20 @@ export function applyOcrReadings(d: RecordDraft, readings: Partial<Record<Readin
   let next = d;
   for (const key of READING_KEYS) {
     const r = readings[key];
-    if (!r || isEmpty(r.value)) continue;
-    if (opts.onlyOcrSourced && next[key].source !== "ocr") continue;
+    if (!r) continue;
+    const cur = next[key];
+    // ช่องที่ผู้ใช้พิมพ์เองแล้วไม่ถูกเขียนทับ (ช่อง manual ที่ยังว่างรับค่าได้)
+    if (cur.source === "manual" && !isEmpty(cur.value)) continue;
+    // คำนวณใหม่: เฉพาะช่องที่ยังเป็นผลจากรูป (ค่าที่อ่านได้ หรือช่องที่อ่านไม่ได้)
+    if (opts.onlyOcrSourced && cur.source !== "ocr" && !cur.unread) continue;
+    if (isEmpty(r.value)) {
+      // อ่านไม่ได้ = คงค่าเดิมไว้ แต่ห้ามให้ผ่านเงียบ: บังคับตรวจในหน้ายืนยัน
+      next = { ...touch(next), [key]: { ...cur, needsReview: true, unread: true } };
+      continue;
+    }
     next = { ...touch(next), [key]: { value: typeof r.value === "number" ? r.value : String(r.value), source: "ocr", needsReview: !r.confident } };
   }
   return next;
-}
-
-/** ช่องที่ระบบพยายามอ่านแต่ไม่ได้ค่า (ไว้แสดง "อ่านไม่ได้ กรุณากรอกเอง") */
-export function unreadKeys(readings: Partial<Record<ReadingKey, FieldReading>>): ReadingKey[] {
-  return READING_KEYS.filter((k) => readings[k] !== undefined && isEmpty(readings[k]?.value));
 }
 
 /** ผู้ใช้พิมพ์เอง: source เป็น manual และถือว่าคนตรวจแล้ว (needsReview:false) */
