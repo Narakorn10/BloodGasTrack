@@ -1,0 +1,149 @@
+"use client";
+
+import { AlertTriangle } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { guessScreenCorners } from "@/lib/ocr/image";
+import type { Quad } from "@/lib/ocr/homography";
+import { loadImage } from "@/lib/ocr/load-image";
+import type { CellRead } from "@/lib/ocr/parse";
+import { runOcr, type OcrFailure, type OcrOutcome } from "@/lib/ocr/pipeline";
+import { defaultQuad, plausibleGuess } from "@/lib/ocr/quad";
+import type { PixelImage } from "@/lib/ocr/pixels";
+import { Button } from "../ui/Button";
+import { CaptureButton } from "./CaptureButton";
+import { CornerPicker } from "./CornerPicker";
+import { OcrProgress } from "./OcrProgress";
+
+export interface OcrCaptureResult {
+  cells: CellRead[];
+  /** ภาพครอปแถบสถานะ (memory เท่านั้น) */
+  evidence: PixelImage;
+}
+
+export interface OcrCaptureDeps {
+  loadImage: (file: Blob) => Promise<PixelImage>;
+  guess: (img: PixelImage) => Quad | null;
+  run: (img: PixelImage, corners: Quad) => Promise<OcrOutcome>;
+  isSupported: () => boolean;
+}
+
+const defaultDeps: OcrCaptureDeps = {
+  loadImage,
+  guess: guessScreenCorners,
+  run: (img, corners) => runOcr(img, corners),
+  isSupported: () => typeof Worker !== "undefined" && typeof WebAssembly !== "undefined" && typeof createImageBitmap !== "undefined",
+};
+
+export const UNSUPPORTED_MESSAGE = "เครื่องนี้ไม่รองรับการอ่านจากรูป กรอกเองได้";
+const FAILURE_MESSAGE: Record<OcrFailure, string> = {
+  unsupported: UNSUPPORTED_MESSAGE,
+  timeout: "อ่านรูปไม่สำเร็จ (ใช้เวลานานเกินไป) กรอกเองได้ตามปกติ",
+  bad_corners: "กรอบหน้าจอไม่ถูกต้อง ลองวางกรอบใหม่ หรือกรอกเองได้ตามปกติ",
+  failed: "อ่านรูปไม่สำเร็จ กรอกเองได้ตามปกติ",
+};
+const LOAD_FAILED = "เปิดรูปนี้ไม่ได้ ลองถ่ายใหม่ หรือกรอกเองได้ตามปกติ";
+
+type Phase =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "picking"; image: PixelImage; initial: Quad; guessed: boolean }
+  | { kind: "reading" };
+
+interface OcrCaptureProps {
+  onRead: (result: OcrCaptureResult) => void;
+  deps?: Partial<OcrCaptureDeps>;
+}
+
+/**
+ * ถ่ายรูป → วางกรอบ → กำลังอ่าน: รูปเต็มอยู่ใน state ชั่วคราวเท่านั้น (ทิ้งทันทีที่อ่านเสร็จ/ยกเลิก/ออกจากหน้า)
+ * กรอกเองใช้ได้เสมอ: ส่วนนี้ไม่ล็อกฟอร์ม และทุกความล้มเหลวมีข้อความไทยที่บอกว่ากรอกเองได้
+ */
+export function OcrCapture({ onRead, deps }: OcrCaptureProps) {
+  const d = { ...defaultDeps, ...deps };
+  const [phase, setPhase] = useState<Phase>({ kind: "idle" });
+  const [message, setMessage] = useState("");
+  const [supported, setSupported] = useState(true);
+  const runId = useRef(0); // เพิ่มเมื่อยกเลิก/ถอด component: ผลของงานเก่าถูกทิ้ง
+  const depsRef = useRef(d);
+  depsRef.current = d;
+
+  useEffect(() => {
+    setSupported(depsRef.current.isSupported());
+    return () => {
+      runId.current++;
+    };
+  }, []);
+
+  async function onFile(file: File) {
+    const id = ++runId.current;
+    setMessage("");
+    setPhase({ kind: "loading" });
+    try {
+      const image = await d.loadImage(file);
+      if (id !== runId.current) return;
+      let guess: Quad | null = null;
+      try {
+        guess = d.guess(image);
+      } catch {
+        guess = null;
+      }
+      const ok = plausibleGuess(guess, image.width, image.height);
+      setPhase({ kind: "picking", image, initial: ok ? guess : defaultQuad(image.width, image.height), guessed: ok });
+    } catch {
+      if (id !== runId.current) return;
+      setPhase({ kind: "idle" });
+      setMessage(LOAD_FAILED);
+    }
+  }
+
+  async function onConfirmCorners(image: PixelImage, corners: Quad) {
+    const id = ++runId.current;
+    setPhase({ kind: "reading" });
+    const outcome = await d.run(image, corners);
+    if (id !== runId.current) return;
+    setPhase({ kind: "idle" }); // ทิ้งรูปเต็มทันที
+    if (outcome.ok) onRead({ cells: outcome.cells, evidence: outcome.evidence });
+    else setMessage(FAILURE_MESSAGE[outcome.failure]);
+  }
+
+  function cancel() {
+    runId.current++;
+    setPhase({ kind: "idle" });
+  }
+
+  const busy = phase.kind !== "idle";
+  return (
+    <section aria-label="อ่านค่าจากรูปหน้าจอ" className="flex flex-col gap-2">
+      {supported ? (
+        <CaptureButton onFile={(f) => void onFile(f)} disabled={busy} />
+      ) : (
+        <p role="status" className="flex items-start gap-2 rounded-control border border-border bg-muted px-3.5 py-2.5">
+          <AlertTriangle aria-hidden size={18} className="mt-1 shrink-0" />
+          {UNSUPPORTED_MESSAGE}
+        </p>
+      )}
+      {supported && <p className="text-sm text-muted-foreground">ถ่ายหน้าจอ Cartridge Status ให้เห็นทั้งจอ ระบบอ่านในเครื่องนี้และไม่เก็บรูป — หรือกรอกเองด้านล่างก็ได้</p>}
+      {message && (
+        <div role="alert" className="flex items-start justify-between gap-3 rounded-control border border-warn bg-warn-soft px-3.5 py-2.5 text-warn">
+          <span>{message}</span>
+          <Button variant="ghost" onClick={() => setMessage("")} className="min-h-9 px-2 py-0">
+            ปิด
+          </Button>
+        </div>
+      )}
+
+      {phase.kind !== "idle" && (
+        <div role="dialog" aria-modal="true" aria-label="อ่านค่าจากรูป" className="fixed inset-0 z-50 overflow-y-auto bg-background p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <div className="mx-auto flex max-w-xl flex-col gap-4">
+            <h2 className="text-xl">วางกรอบรอบหน้าจอเครื่อง</h2>
+            {phase.kind === "loading" && <p role="status">กำลังเปิดรูป…</p>}
+            {phase.kind === "picking" && (
+              <CornerPicker image={phase.image} initial={phase.initial} guessed={phase.guessed} onConfirm={(q) => void onConfirmCorners(phase.image, q)} onCancel={cancel} />
+            )}
+            {phase.kind === "reading" && <OcrProgress onCancel={cancel} />}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
