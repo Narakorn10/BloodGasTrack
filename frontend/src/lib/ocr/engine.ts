@@ -32,10 +32,29 @@ export class OcrEngineError extends Error {
   }
 }
 
-/** แยกชนิดจากข้อความเดิมโดยไม่ส่งข้อความนั้นต่อ */
+/** บิตโค้ด WASM ขนาดเล็กที่ใช้คำสั่ง SIMD (v128) — ใช้ตรวจว่าเบราว์เซอร์รองรับ SIMD ก่อนโหลดไฟล์ core ที่ต้องใช้ SIMD */
+const SIMD_PROBE = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);
+
+function browserSupportsWasmSimd(): boolean {
+  if (typeof WebAssembly === "undefined") return false;
+  try {
+    return typeof WebAssembly.validate !== "function" || WebAssembly.validate(SIMD_PROBE);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * แยกชนิดโดยไม่ส่งข้อความเดิมต่อ: "ไม่รองรับ" เฉพาะเมื่อไม่มี WebAssembly หรือ compile/link/SIMD ล้มจริง
+ * อย่างอื่น (เช่น "both async and sync fetching of the wasm failed", Failed to fetch, 404) = โหลดไฟล์ไม่สำเร็จ ลองใหม่ได้
+ * (ข้อความที่มีคำว่า wasm อย่างเดียวไม่พอ — core โยนข้อความแบบนั้นตอนเน็ตหลุดด้วย)
+ */
+const UNSUPPORTED_SIGNS = /compileerror|linkerror|simd|invalid (value|opcode|type)|validation|magic (word|number)/i;
 function classifyLoadError(e: unknown): OcrErrorCode {
+  if (typeof WebAssembly === "undefined") return "wasm_unsupported";
+  const name = e instanceof Error ? e.name : "";
   const msg = e instanceof Error ? e.message : typeof e === "string" ? e : "";
-  return typeof WebAssembly === "undefined" || /wasm|webassembly|simd/i.test(msg) ? "wasm_unsupported" : "worker_load_failed";
+  return UNSUPPORTED_SIGNS.test(name) || UNSUPPORTED_SIGNS.test(msg) ? "wasm_unsupported" : "worker_load_failed";
 }
 
 export interface OcrEngine {
@@ -76,6 +95,7 @@ export interface OcrEngineOptions {
 }
 
 export async function createOcrEngine(opts: OcrEngineOptions = {}): Promise<OcrEngine> {
+  if (!browserSupportsWasmSimd()) throw new OcrEngineError("wasm_unsupported"); // ก่อนโหลดไฟล์ 5 MB
   const create = opts.createWorker ?? ((await import("tesseract.js")).createWorker as unknown as CreateWorker);
   // errorHandler ของ Tesseract: กลืนเงียบ (ข้อความดิบอาจมีพาธ/ค่าที่อ่านได้) — ข้อผิดพลาดจริงมาทาง promise แล้วแปลงเป็น OcrEngineError ด้านล่าง
   const common = { cacheMethod: "none", logger: () => undefined, errorHandler: () => undefined };

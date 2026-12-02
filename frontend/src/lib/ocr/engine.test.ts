@@ -109,6 +109,43 @@ describe("ข้อผิดพลาดของ engine (แยกชนิด�
     expect((err as OcrEngineError).message).toBe("wasm_unsupported");
   });
 
+  it.each([
+    ["both async and sync fetching of the wasm failed"],
+    ["failed to asynchronously prepare wasm: TypeError: Failed to fetch"],
+    ["failed to asynchronously prepare wasm: RuntimeError: NetworkError when attempting to fetch resource."],
+    ["Failed to execute 'importScripts' on 'WorkerGlobalScope': 404"],
+  ])("ไฟล์ .wasm/worker โหลดไม่ได้เพราะเน็ต/404 (%s) → worker_load_failed ไม่ใช่ 'ไม่รองรับ'", async (msg) => {
+    const err = await createOcrEngine({ createWorker: (async () => { throw new Error(msg); }) as never }).catch((e: unknown) => e);
+    expect((err as OcrEngineError).code).toBe("worker_load_failed");
+  });
+
+  it.each([
+    ["failed to asynchronously prepare wasm: CompileError: WebAssembly.instantiate(): invalid value type 0x7b"],
+    ["WebAssembly.instantiate(): Compiling function #3 failed: SIMD support is not enabled"],
+    ["LinkError: WebAssembly.Instance(): Import #0 module=\"env\" function=\"x\" error: function import requires a callable"],
+  ])("compile/link/SIMD ล้ม (%s) → wasm_unsupported", async (msg) => {
+    const err = await createOcrEngine({ createWorker: (async () => { throw new Error(msg); }) as never }).catch((e: unknown) => e);
+    expect((err as OcrEngineError).code).toBe("wasm_unsupported");
+  });
+
+  it("error ที่มีชื่อชนิด CompileError → wasm_unsupported แม้ข้อความไม่บอก", async () => {
+    const e = Object.assign(new Error("boom"), { name: "CompileError" });
+    const err = await createOcrEngine({ createWorker: (async () => { throw e; }) as never }).catch((x: unknown) => x);
+    expect((err as OcrEngineError).code).toBe("wasm_unsupported");
+  });
+
+  it("ตรวจ SIMD ล่วงหน้า: WebAssembly.validate บอกไม่รองรับ → wasm_unsupported โดยไม่สร้าง worker/ไม่โหลดไฟล์ 5 MB", async () => {
+    const create = vi.fn();
+    const spy = vi.spyOn(WebAssembly, "validate").mockReturnValue(false);
+    try {
+      const err = await createOcrEngine({ createWorker: create as never }).catch((x: unknown) => x);
+      expect((err as OcrEngineError).code).toBe("wasm_unsupported");
+      expect(create).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("recognize ล้ม → recognize_failed (ไม่เอาข้อความเดิมที่อาจมีค่าที่อ่านมาใส่) และ worker ยังถูก terminate ได้", async () => {
     const { worker } = fakeWorker();
     worker.recognize.mockRejectedValueOnce(new Error(`bad text "81" at ${SECRET}`));
