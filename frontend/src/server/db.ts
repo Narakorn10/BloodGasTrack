@@ -12,11 +12,14 @@ export type Db = Queryable & {
 
 let pool: Pool | undefined;
 
+// serverless: แต่ละ function instance ถือ connection เดียวและคืนเมื่อว่าง 10 วินาที (ไม่เปิดล้นฝั่ง Neon pooler)
+export const poolConfig = (connectionString: string) => ({ connectionString, max: 1, idleTimeoutMillis: 10_000 });
+
 // DATABASE_URL ควรเป็น host แบบ -pooler ของ Neon; ไม่มีค่า = โยน error ที่ไม่บอกรายละเอียด
 export function getDb(): Db {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL is not set");
-  pool ??= new Pool({ connectionString: url, max: 5 });
+  pool ??= new Pool(poolConfig(url));
   return poolDb(pool);
 }
 
