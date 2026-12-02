@@ -3,7 +3,7 @@ import type { SessionUser } from "../auth";
 import { assertWardAccess, isTechnician } from "../access";
 import { RpcError } from "../errors";
 import { recordColumns, toRecord } from "../mapping";
-import { buildAuditChanges, buildEventTypes, insertAuditRow } from "../audit";
+import { buildAuditChanges, buildEventTypes, findDuplicateRequest, insertAuditRow, parseRequestId } from "../audit";
 import { DEFAULT_WASTE, snapshotEntries, type Snapshot } from "../snapshot";
 import { findWard, getWardsForUser } from "./wards";
 import { getLogsForUser } from "./logs";
@@ -82,10 +82,16 @@ export async function saveRecordForUser(db: Db, user: SessionUser, rawData: unkn
   const qcExpiry = readDate("qcExpiry", data.qcExpiry);
   const waste = str(data.waste || DEFAULT_WASTE);
   if (waste !== DEFAULT_WASTE && waste !== "ทิ้ง Waste") throw new RpcError("Invalid waste value");
+  const requestId = parseRequestId(data.requestId);
 
   return db.transaction(async (tx) => {
     // ล็อกต่อหอ: ใช้ advisory lock เพราะบันทึกครั้งแรกยังไม่มีแถวให้ FOR UPDATE ล็อก
     await tx.query("SELECT pg_advisory_xact_lock(1001, $1::int)", [ward.id]);
+    // กดซ้ำ/ส่งซ้ำด้วย requestId เดิม: ตอบสำเร็จด้วย logId เดิมโดยไม่เขียนอะไร (ตรวจหลังได้ล็อก จึงคำขอที่มาพร้อมกันก็เห็นแถวของกันและกัน)
+    if (requestId) {
+      const existing = await findDuplicateRequest(tx, requestId, ward.id, user);
+      if (existing) return { success: true, message: "บันทึกสำเร็จ", logId: existing };
+    }
     const before = ((await readLastRecord(tx, ward.name)).record ?? {}) as R & Partial<ReturnType<typeof toRecord>>;
 
     // เวลาบันทึกเอาหลังได้ล็อก และต้องมากกว่าสถานะเดิมเสมอ เพื่อให้ลำดับ log ตรงกับลำดับที่บันทึกจริง
@@ -135,7 +141,7 @@ export async function saveRecordForUser(db: Db, user: SessionUser, rawData: unkn
     );
 
     const logId = await insertAuditRow(tx, {
-      wardId: ward.id, occurredAt: timestamp, user, snapshot: merged,
+      wardId: ward.id, occurredAt: timestamp, user, snapshot: merged, id: requestId ?? undefined,
       eventTypes: buildEventTypes(before, merged, data),
       changes: buildAuditChanges(before, merged, data),
     });
