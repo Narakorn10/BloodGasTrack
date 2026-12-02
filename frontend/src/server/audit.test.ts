@@ -1,5 +1,5 @@
 // ค่าที่คาดหวังด้านล่างคือผลของ buildAuditChanges_/buildEventTypes_/parseAnyNum_ ใน Code.js เดิม (Code.js:803-862)
-// ที่บันทึกเป็นค่าคงที่ไว้แล้ว — เทสต์นี้จึงไม่ต้องอ่าน Code.js อีก (ถูกลบใน PR #25; สำเนาอ้างอิงอยู่ที่ migration/legacy/Code.js)
+// ที่บันทึกเป็นค่าคงที่ไว้แล้ว — เทสต์นี้จึงไม่ต้องอ่าน Code.js อีก (Code.js ถูกลบใน PR #25; ต้นฉบับ Code.js:803-862 ดูได้ใน git history ที่ commit 5465ef3)
 import { describe, expect, it } from "vitest";
 import { buildAuditChanges, buildEventTypes } from "./audit";
 import { parseAnyNum } from "./actions/records";
