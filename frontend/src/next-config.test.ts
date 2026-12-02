@@ -22,4 +22,10 @@ describe("next.config headers: CSP", () => {
     const r = (await rules()).find((x) => csp(x) === OCR_ASSET_CSP);
     expect(r?.source).toBe("/ocr/:path*");
   });
+
+  it("/ocr/* แคชได้สั้น ๆ (ไฟล์ ~5 MB ไม่มี hash ในชื่อ จึงไม่ใช้ immutable เพื่อให้อัปเดตไฟล์ในอนาคตถึงผู้ใช้ภายใน 1 วัน)", async () => {
+    const cache = (await rules()).filter((r) => r.source === "/ocr/:path*").flatMap((r) => r.headers).find((h) => h.key === "Cache-Control")?.value ?? "";
+    expect(cache).toMatch(/^public, max-age=86400/);
+    expect(cache).not.toMatch(/immutable/);
+  });
 });

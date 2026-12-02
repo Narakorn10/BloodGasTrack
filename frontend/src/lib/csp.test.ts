@@ -30,6 +30,15 @@ describe("CSP กันรูปรั่ว", () => {
     expect(d.get("script-src")).toEqual(["'self'", "'wasm-unsafe-eval'"]);
   });
 
+  it("หน้าเว็บ: ปิดช่องทางอื่น (base-uri, object, frame, font, ไม่ให้ใครฝังหน้านี้)", () => {
+    const d = directives(APP_CSP);
+    expect(d.get("base-uri")).toEqual(["'self'"]);
+    expect(d.get("object-src")).toEqual(["'none'"]);
+    expect(d.get("frame-src")).toEqual(["'none'"]);
+    expect(d.get("frame-ancestors")).toEqual(["'none'"]);
+    expect(d.get("font-src")).toEqual(["'self'"]);
+  });
+
   it("ไม่มีโดเมนภายนอกและไม่มี wildcard ในทั้งสองชุด", () => {
     for (const csp of [APP_CSP, OCR_ASSET_CSP]) expect(csp).not.toMatch(/https?:|\*/);
   });

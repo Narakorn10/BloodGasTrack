@@ -10,7 +10,14 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: "/((?!ocr/).*)", headers: [{ key: "Content-Security-Policy", value: APP_CSP }] },
-      { source: "/ocr/:path*", headers: [{ key: "Content-Security-Policy", value: OCR_ASSET_CSP }] },
+      {
+        source: "/ocr/:path*",
+        headers: [
+          { key: "Content-Security-Policy", value: OCR_ASSET_CSP },
+          // ไฟล์ OCR (~5 MB) ชื่อไม่มี hash: แคช 1 วัน (+ ใช้ของเก่าระหว่างโหลดใหม่ได้ 7 วัน) ไม่ใช้ immutable เพื่อให้ไฟล์ใหม่ถึงผู้ใช้ภายในวันเดียว
+          { key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" },
+        ],
+      },
     ];
   },
 };

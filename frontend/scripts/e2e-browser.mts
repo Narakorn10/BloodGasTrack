@@ -158,7 +158,7 @@ async function readPhoto(page: any, bytes: Uint8Array, tag: string) {
   await page.click('button:has-text("ใช้กรอบนี้")');
   await page.waitForSelector('[role="dialog"]', { state: "detached", timeout: 45000 });
   const msg = (await page.locator('[role="alert"]').first().textContent()) ?? "";
-  ok(/ไม่รองรับการอ่านจากรูป กรอกเองได้|อ่านรูปไม่สำเร็จ กรอกเองได้/.test(msg), "worker โหลดไม่ได้ → ข้อความไทยบอกว่ากรอกเองได้", msg);
+  ok(/โหลดตัวอ่านรูปไม่สำเร็จ.*กรอกเองได้/.test(msg), "worker โหลดไม่ได้ (เช่น เน็ตหลุด/404) → ข้อความ “โหลดไม่สำเร็จ ลองใหม่ หรือกรอกเองได้” (แยกจากไม่รองรับ)", msg);
   await page.getByLabel("Wash เหลือ (%)", { exact: true }).fill("61");
   await page.click('button:has-text("ตรวจและบันทึก")');
   await page.waitForTimeout(600);
@@ -167,7 +167,36 @@ async function readPhoto(page: any, bytes: Uint8Array, tag: string) {
   await ctx.close();
 }
 
+// ---- 4) หน้าเดิมทั้งหมดยังทำงานภายใต้ CSP (hydrate, นำทางฝั่งไคลเอนต์, ฟอนต์) + หัว HTTP ของ /ocr/* ----
+{
+  const { page, log, ctx } = await newPage();
+  const seen: string[] = [];
+  for (const p of ["/dashboard", "/dashboard/record", "/dashboard/history", "/dashboard/settings", "/dashboard/help"]) {
+    await page.goto(`${BASE}${p}`);
+    await page.waitForTimeout(700);
+    seen.push(`${p}→${new URL(page.url()).pathname}`);
+  }
+  await page.getByRole("link", { name: /บันทึก/ }).first().click();
+  await page.waitForTimeout(700);
+  ok(new URL(page.url()).pathname === "/dashboard/record", "นำทางฝั่งไคลเอนต์ (Link) ทำงานภายใต้ CSP", seen.join(" "));
+  const anon = await browser.newContext({ viewport: { width: 390, height: 844 } }); // ไม่มี session → หน้าล็อกอินจริง
+  const loginPage = await anon.newPage();
+  loginPage.on("console", (m: { text: () => string }) => { if (/Content Security Policy|violates|Refused/i.test(m.text())) log.violations.push("login: " + m.text().slice(0, 120)); });
+  await loginPage.goto(`${BASE}/login`);
+  await loginPage.waitForSelector("form");
+  ok((await loginPage.locator("input").count()) >= 2, "หน้าเข้าสู่ระบบ render ได้ (ไม่มี session)");
+  await anon.close();
+  ok(log.violations.length === 0, "หน้าเดิมทั้งหมด (แดชบอร์ด/บันทึก/ประวัติ/ตั้งค่า/วิธีใช้/ล็อกอิน) ไม่มี CSP violation หรือ page error", log.violations.join(" | "));
+  const res = await fetch(`${BASE}/ocr/worker.min.js`);
+  const csp = res.headers.get("content-security-policy") ?? "";
+  ok(/connect-src 'self'/.test(csp) && /wasm-unsafe-eval/.test(csp), "หัว CSP ของ /ocr/worker.min.js", csp);
+  ok(/max-age=86400/.test(res.headers.get("cache-control") ?? "") && !/immutable/.test(res.headers.get("cache-control") ?? ""), "Cache-Control ของ /ocr/*", res.headers.get("cache-control") ?? "");
+  const page1 = await (await fetch(`${BASE}/login`)).headers.get("content-security-policy");
+  ok(/frame-ancestors 'none'/.test(page1 ?? "") && /base-uri 'self'/.test(page1 ?? "") && /object-src 'none'/.test(page1 ?? ""), "หัว CSP ของหน้าเว็บมีคำสั่งปิดช่องครบ", page1 ?? "");
+  await ctx.close();
+}
+
 await browser.close();
-writeFileSync(path.join(SHOTS || ".", "e2e-results.txt"), results.join("\n") + "\n");
+if (SHOTS) writeFileSync(path.join(SHOTS, "e2e-results.txt"), results.join("\n") + "\n"); // ไม่ตั้ง E2E_SHOTS = ไม่เขียนไฟล์ใด ๆ ลง cwd
 console.log(results.join("\n"));
 console.log(`OCR_LAYOUT ${OCR_LAYOUT.width}x${OCR_LAYOUT.height}`);
