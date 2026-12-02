@@ -115,6 +115,8 @@ describe("RecordForm + ถ่ายรูปหน้าจอ", () => {
     expect(pct("Reagent เหลือ (%)").dataset.source).toBe("manual");
     expect(pct("Wash เหลือ (%)").value).toBe("81");
     expect(screen.getByText(/ไม่เขียนทับ 1 ช่องที่พิมพ์เองไว้แล้ว/)).toBeTruthy();
+    // แสดงค่าที่รูปอ่านได้เทียบกับค่าที่พิมพ์ ให้ผู้ใช้ตัดสินเอง
+    expect(screen.getByText(/Reagent \(%\).*พิมพ์ 77.*รูปอ่านได้ 78/)).toBeTruthy();
   });
 
   it("ผู้ใช้แก้ค่าที่อ่านจากรูป → กลายเป็น manual", async () => {

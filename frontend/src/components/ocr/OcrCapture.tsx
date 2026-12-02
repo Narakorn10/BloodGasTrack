@@ -2,6 +2,7 @@
 
 import { AlertTriangle } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { guessScreenCorners } from "@/lib/ocr/image";
 import type { Quad } from "@/lib/ocr/homography";
 import { loadImage } from "@/lib/ocr/load-image";
@@ -137,6 +138,15 @@ export function OcrCapture({ onRead, deps }: OcrCaptureProps) {
     setPhase({ kind: "idle" });
   }
 
+  // หน้าต่างอยู่บน body (portal) แล้วทำให้ส่วนอื่นของหน้า inert: Tab/อ่านจอ/คลิก ไม่หลุดไปฟอร์มด้านหลัง
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!busy) return;
+    const others = [...document.body.children].filter((el) => el !== dialogRef.current && !el.hasAttribute("inert"));
+    others.forEach((el) => el.setAttribute("inert", ""));
+    return () => others.forEach((el) => el.removeAttribute("inert"));
+  }, [busy]);
+
   useEffect(() => {
     if (!busy) return;
     const onKey = (e: KeyboardEvent) => {
@@ -165,8 +175,8 @@ export function OcrCapture({ onRead, deps }: OcrCaptureProps) {
         </div>
       )}
 
-      {phase.kind !== "idle" && (
-        <div role="dialog" aria-modal="true" aria-label="อ่านค่าจากรูป" className="fixed inset-0 z-50 overflow-y-auto bg-background p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+      {phase.kind !== "idle" && createPortal(
+        <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="อ่านค่าจากรูป" className="fixed inset-0 z-50 overflow-y-auto bg-background p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           <div className="mx-auto flex max-w-xl flex-col gap-4">
             <h2 ref={headingRef} tabIndex={-1} className="text-xl outline-none">
               วางกรอบรอบหน้าจอเครื่อง
@@ -178,6 +188,8 @@ export function OcrCapture({ onRead, deps }: OcrCaptureProps) {
             {phase.kind === "reading" && <OcrProgress onCancel={cancel} />}
           </div>
         </div>
+      ,
+        document.body,
       )}
     </section>
   );

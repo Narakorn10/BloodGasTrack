@@ -4,10 +4,10 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 import { api } from "@/lib/api";
 import {
-  applyOcrReadings, clearDraftLocally, draftFromLastRecord, draftToSavePayload, editDraft, markDraftSent, READING_KEYS, saveDraftLocally, setDraftField, validateDraft, warnDraft,
+  applyOcrReadings, clearDraftLocally, draftFromLastRecord, draftToSavePayload, editDraft, markDraftSent, READING_KEYS, READING_LABEL, saveDraftLocally, setDraftField, validateDraft, warnDraft,
   type ReadingKey, type RecordDraft, type Waste,
 } from "@/lib/draft";
-import { bangkokDay } from "@/lib/format";
+import { bangkokDay, prettyValue } from "@/lib/format";
 import { setFlash } from "@/lib/flash";
 import { thaiError } from "@/lib/messages";
 import { toReadings } from "@/lib/ocr/parse";
@@ -60,7 +60,7 @@ export function RecordForm({ ward, last, initialDraft = null, ocrDeps }: RecordF
   const [saveError, setSaveError] = useState("");
   // ผลอ่านดิบจากรูป + ภาพครอปแถบสถานะ: อยู่ใน memory เท่านั้น (ไม่ลง storage) หายเมื่อทิ้งร่าง/บันทึก/ออกจากหน้า
   const [ocr, setOcr] = useState<OcrCaptureResult | null>(null);
-  const [skippedManual, setSkippedManual] = useState(0);
+  const [skipped, setSkipped] = useState<Array<{ key: ReadingKey; typed: string; read: string }>>([]);
 
   const errors = validateDraft(draft);
   const ocrReadings = (d: RecordDraft, result: OcrCaptureResult) =>
@@ -86,7 +86,12 @@ export function RecordForm({ ward, last, initialDraft = null, ocrDeps }: RecordF
   function onOcrRead(result: OcrCaptureResult) {
     const readings = ocrReadings(draft, result);
     // ช่องที่ผู้ใช้พิมพ์เองแล้วไม่ถูกเขียนทับ: นับไว้บอกผู้ใช้
-    setSkippedManual(READING_KEYS.filter((k) => readings[k] && draft[k].source === "manual" && draft[k].value !== null && String(draft[k].value).trim() !== "").length);
+    setSkipped(
+      READING_KEYS.flatMap((k) => {
+        const r = readings[k], typed = String(draft[k].value ?? "").trim();
+        return r && draft[k].source === "manual" && typed !== "" ? [{ key: k, typed, read: r.value === null ? "" : String(r.value) }] : [];
+      }),
+    );
     setOcr(result);
     commit(applyOcrReadings(draft, readings));
   }
@@ -157,7 +162,13 @@ export function RecordForm({ ward, last, initialDraft = null, ocrDeps }: RecordF
       {ocr && (
         <p role="status" className="rounded-control bg-primary-soft px-4 py-3">
           เติมค่าจากรูปแล้ว ตรวจค่าด้านล่างให้ตรงกับหน้าจอเครื่อง ช่องที่อ่านไม่ได้หรือไม่มั่นใจมีข้อความเตือน แล้วกด “ตรวจและบันทึก”
-          {skippedManual > 0 && ` (ไม่เขียนทับ ${skippedManual} ช่องที่พิมพ์เองไว้แล้ว)`}
+          {skipped.length > 0 && ` (ไม่เขียนทับ ${skipped.length} ช่องที่พิมพ์เองไว้แล้ว)`}
+          {skipped.map((k) => (
+            <span key={k.key} className="mt-1 block text-sm">
+              {READING_LABEL[k.key]}: พิมพ์ {k.typed}
+              {k.read ? `, รูปอ่านได้ ${prettyValue(k.read)}` : ", รูปอ่านไม่ได้"}
+            </span>
+          ))}
         </p>
       )}
 

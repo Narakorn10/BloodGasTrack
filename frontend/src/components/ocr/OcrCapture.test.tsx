@@ -200,4 +200,16 @@ describe("OcrCapture", () => {
     expect(deps.run).not.toHaveBeenCalled();
     expect(onRead).not.toHaveBeenCalled();
   });
+
+  it("ระหว่างเปิดหน้าต่างวางกรอบ ส่วนที่เหลือของหน้าเป็น inert (Tab ออกไปฟอร์มด้านหลังไม่ได้) และปลด inert เมื่อปิด", async () => {
+    const { pick, container } = setup();
+    const u = userEvent.setup();
+    expect(container.hasAttribute("inert")).toBe(false);
+    await pick();
+    await screen.findByRole("dialog");
+    expect(container.hasAttribute("inert")).toBe(true);
+    expect(screen.getByRole("dialog").closest("[inert]")).toBeNull(); // ตัวหน้าต่างเองไม่ inert
+    await u.keyboard("{Escape}");
+    expect(container.hasAttribute("inert")).toBe(false);
+  });
 });

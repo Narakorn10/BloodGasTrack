@@ -23,6 +23,8 @@ interface ReviewSheetProps {
   onConfirm: () => void;
 }
 
+const NONE_VALUE = "—"; // ค่าที่ diffDraft ใช้แทนช่องว่าง
+
 interface ReviewItem extends DraftChange {
   fromOcr: boolean;
   /** ระบบอ่านจากรูปไม่ได้ ยังเป็นค่าเดิมของครั้งก่อน */
@@ -110,13 +112,15 @@ export function ReviewSheet({ draft, last, warnings, busy, error, evidence = nul
               {c.unread && (
                 <p className="mt-1 flex items-start gap-2 font-semibold text-warn">
                   <AlertTriangle aria-hidden size={18} className="mt-0.5 shrink-0" />
-                  อ่านจากรูปไม่ได้ — ยังเป็นค่าเดิม (ครั้งก่อน) ถ้าไม่ถูกให้กลับไปแก้
+                  {c.after === "" || c.after === NONE_VALUE
+                    ? "อ่านจากรูปไม่ได้ — ช่องนี้ยังว่าง (ไม่มีค่าครั้งก่อน) กลับไปกรอกเองได้"
+                    : "อ่านจากรูปไม่ได้ — ยังเป็นค่าเดิม (ครั้งก่อน) ถ้าไม่ถูกให้กลับไปแก้"}
                 </p>
               )}
               {c.needsReview && (
                 <label className="mt-2 flex min-h-11 items-center gap-3 font-semibold text-warn">
                   <input type="checkbox" aria-label={`ตรวจแล้ว ${c.label}`} className="size-5 accent-primary" checked={checked.has(c.key)} onChange={() => toggle(c.key)} />
-                  <span aria-hidden>{c.unread ? "ยืนยันใช้ค่าเดิม" : "ตรวจแล้ว"}</span>
+                  <span aria-hidden>{c.unread ? (c.after === "" || c.after === NONE_VALUE ? "ยืนยันว่าเว้นว่าง" : "ยืนยันใช้ค่าเดิม") : "ตรวจแล้ว"}</span>
                 </label>
               )}
             </li>

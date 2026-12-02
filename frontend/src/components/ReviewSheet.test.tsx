@@ -173,4 +173,15 @@ describe("ReviewSheet: ค่าจากรูป (OCR)", () => {
     expect(screen.queryByText(/อ่านจากรูปไม่ได้/)).toBeNull();
     expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
   });
+
+  it("บันทึกครั้งแรก (ไม่มีค่าเดิม) + อ่านไม่ได้ → ไม่เขียน 'ใช้ค่าเดิม' แต่บอกว่ายังว่างและให้กลับไปกรอกเอง; ต้องติ๊กรับทราบก่อนบันทึก", async () => {
+    const d = applyOcrReadings(draftFromLastRecord(WARD, null), { wash: { value: null, confident: false, reason: "unread" } });
+    setup(d, { evidence: strip });
+    const item = screen.getByRole("listitem", { name: "Wash (%)" });
+    expect(within(item).queryByText(/ยังเป็นค่าเดิม/)).toBeNull();
+    expect(within(item).queryByText("ยืนยันใช้ค่าเดิม")).toBeNull();
+    expect(within(item).getByText(/อ่านจากรูปไม่ได้ — ช่องนี้ยังว่าง/)).toBeTruthy();
+    expect(within(item).getByText("ยืนยันว่าเว้นว่าง")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "ยืนยันบันทึก" }) as HTMLButtonElement).disabled).toBe(true);
+  });
 });

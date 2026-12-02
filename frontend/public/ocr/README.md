@@ -20,3 +20,9 @@ compare the first three with the same files in `node_modules/tesseract.js(-core)
 - `tesseract.js-core.LICENSE` — tesseract.js-core 5.1.1 (copied from the npm package `LICENSE`)
 - `tessdata_fast.LICENSE` — tesseract-ocr/tessdata_fast (copied from upstream `LICENSE`)
 - `worker.min.js.LICENSE.txt` — third-party notices bundled in the worker (buffer, ieee754, regenerator-runtime, zlib.js)
+
+## ตอนอัปเกรดไฟล์ OCR (สำคัญ — เรื่องแคช)
+`/ocr/*` ถูกตั้ง `Cache-Control: public, max-age=86400, stale-while-revalidate=604800` (`next.config.ts`) และชื่อไฟล์ไม่มี hash
+ถ้าเขียนทับไฟล์เดิมด้วยเวอร์ชันใหม่ ผู้ใช้บางคนอาจได้ `worker.min.js`, core `.js` และ `.wasm` **ต่างเวอร์ชันปนกัน** (แต่ละไฟล์หมดอายุไม่พร้อมกัน, stale ได้ถึง 7 วัน) แล้ว OCR พังแบบเงียบ ๆ
+ดังนั้นตอนอัปเกรด **ให้ย้ายไฟล์ไปโฟลเดอร์ที่มีเลขเวอร์ชัน (เช่น `/ocr/5.2.0/`) แล้วแก้ `OCR_ASSET_PATHS` ใน `src/lib/ocr/engine.ts` (และ `next.config.ts`/เทสต์ที่อ้างพาธ) ให้ชี้ที่นั่น — ห้ามเขียนทับชื่อเดิม**
+ตอนนี้ยังไม่ต้องย้ายโครงสร้าง (ไฟล์ปัจจุบันคือ 5.1.1)
