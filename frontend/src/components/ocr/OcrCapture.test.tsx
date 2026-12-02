@@ -72,7 +72,7 @@ describe("OcrCapture", () => {
     await userEvent.setup().click(await screen.findByRole("button", { name: "ใช้กรอบนี้" }));
     expect(screen.getByRole("status").textContent).toMatch(/กำลังอ่าน/);
     expect(screen.getByText(/ทำงานในเครื่องนี้ ไม่ส่งรูปออก/)).toBeTruthy();
-    expect(run).toHaveBeenCalledWith(img, goodGuess);
+    expect(run).toHaveBeenCalledWith(img, goodGuess, expect.anything());
     finish({ ok: true, cells, evidence });
     await waitFor(() => expect(onRead).toHaveBeenCalledWith({ cells, evidence }));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -80,6 +80,7 @@ describe("OcrCapture", () => {
 
   it.each([
     ["unsupported", /เครื่องนี้ไม่รองรับการอ่านจากรูป กรอกเองได้/],
+    ["load_failed", /โหลดตัวอ่านรูปไม่สำเร็จ.*อินเทอร์เน็ต.*กรอกเองได้/],
     ["failed", /อ่านรูปไม่สำเร็จ กรอกเองได้ตามปกติ/],
     ["timeout", /กรอกเองได้ตามปกติ/],
     ["bad_corners", /กรอกเองได้ตามปกติ/],
@@ -141,7 +142,7 @@ describe("OcrCapture", () => {
     await u.click(screen.getByRole("button", { name: "รีเซ็ตกรอบ" }));
     expect(screen.queryByRole("alert")).toBeNull();
     await u.click(screen.getByRole("button", { name: "ใช้กรอบนี้" }));
-    expect(deps.run).toHaveBeenCalledWith(img, goodGuess);
+    expect(deps.run).toHaveBeenCalledWith(img, goodGuess, expect.anything());
   });
 
   it("ขยับมุมด้วยปุ่มลูกศรบนจอ (ไม่ต้องลาก) แล้วกรอบที่ส่งอ่านเปลี่ยนตาม", async () => {
@@ -154,5 +155,49 @@ describe("OcrCapture", () => {
     const sent = (deps.run as ReturnType<typeof vi.fn>).mock.calls[0][1] as Quad;
     expect(sent[2].x).toBeCloseTo(360 - 0.004 * 400, 5);
     expect(sent[2].y).toBeCloseTo(270, 5);
+  });
+
+  it("d.run โยน error → ไม่ค้างที่ 'กำลังอ่าน' แสดงข้อความล้มเหลว กรอกเองได้", async () => {
+    const { pick, onRead } = setup({ run: async () => { throw new Error("boom"); } });
+    await pick();
+    await userEvent.setup().click(await screen.findByRole("button", { name: "ใช้กรอบนี้" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/อ่านรูปไม่สำเร็จ กรอกเองได้ตามปกติ/);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(onRead).not.toHaveBeenCalled();
+  });
+
+  it("ยกเลิกระหว่างอ่าน → ส่ง AbortSignal ที่ถูก abort ให้ run (ยกเลิกงานจริง ไม่ใช่แค่ทิ้งผล)", async () => {
+    let signal: AbortSignal | undefined;
+    const run = vi.fn((_i: unknown, _c: unknown, s?: AbortSignal) => { signal = s; return new Promise<OcrOutcome>(() => undefined); });
+    const { pick } = setup({ run });
+    const u = userEvent.setup();
+    await pick();
+    await u.click(await screen.findByRole("button", { name: "ใช้กรอบนี้" }));
+    expect(signal?.aborted).toBe(false);
+    await u.click(screen.getByRole("button", { name: "ยกเลิก" }));
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it("ออกจากหน้า (unmount) ระหว่างอ่าน → abort งานจริง", async () => {
+    let signal: AbortSignal | undefined;
+    const run = vi.fn((_i: unknown, _c: unknown, s?: AbortSignal) => { signal = s; return new Promise<OcrOutcome>(() => undefined); });
+    const { pick, unmount } = setup({ run });
+    await pick();
+    await userEvent.setup().click(await screen.findByRole("button", { name: "ใช้กรอบนี้" }));
+    unmount();
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it("หน้าต่างวางกรอบเป็น dialog จริง: โฟกัสไปที่หัวข้อ, Esc = ยกเลิก, แล้วคืนโฟกัสให้ปุ่มถ่ายรูป", async () => {
+    const { pick, input, onRead, deps } = setup();
+    const u = userEvent.setup();
+    await pick();
+    const heading = await screen.findByRole("heading", { name: "วางกรอบรอบหน้าจอเครื่อง" });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    await u.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(input()));
+    expect(deps.run).not.toHaveBeenCalled();
+    expect(onRead).not.toHaveBeenCalled();
   });
 });

@@ -23,20 +23,21 @@ export interface OcrCaptureResult {
 export interface OcrCaptureDeps {
   loadImage: (file: Blob) => Promise<PixelImage>;
   guess: (img: PixelImage) => Quad | null;
-  run: (img: PixelImage, corners: Quad) => Promise<OcrOutcome>;
+  run: (img: PixelImage, corners: Quad, signal?: AbortSignal) => Promise<OcrOutcome>;
   isSupported: () => boolean;
 }
 
 const defaultDeps: OcrCaptureDeps = {
   loadImage,
   guess: guessScreenCorners,
-  run: (img, corners) => runOcr(img, corners),
+  run: (img, corners, signal) => runOcr(img, corners, { signal }),
   isSupported: () => typeof Worker !== "undefined" && typeof WebAssembly !== "undefined" && typeof createImageBitmap !== "undefined",
 };
 
 export const UNSUPPORTED_MESSAGE = "เครื่องนี้ไม่รองรับการอ่านจากรูป กรอกเองได้";
-const FAILURE_MESSAGE: Record<OcrFailure, string> = {
+const FAILURE_MESSAGE: Record<Exclude<OcrFailure, "aborted">, string> = {
   unsupported: UNSUPPORTED_MESSAGE,
+  load_failed: "โหลดตัวอ่านรูปไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองถ่ายใหม่ หรือกรอกเองได้ตามปกติ",
   timeout: "อ่านรูปไม่สำเร็จ (ใช้เวลานานเกินไป) กรอกเองได้ตามปกติ",
   bad_corners: "กรอบหน้าจอไม่ถูกต้อง ลองวางกรอบใหม่ หรือกรอกเองได้ตามปกติ",
   failed: "อ่านรูปไม่สำเร็จ กรอกเองได้ตามปกติ",
@@ -73,15 +74,28 @@ export function OcrCapture({ onRead, deps }: OcrCaptureProps) {
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [message, setMessage] = useState("");
   const runId = useRef(0); // เพิ่มเมื่อยกเลิก/ถอด component: ผลของงานเก่าถูกทิ้ง
+  const abortRef = useRef<AbortController | null>(null); // ยกเลิกงานอ่านจริง (dispose worker ทันที)
+  const captureRef = useRef<HTMLInputElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   // ฝั่งเซิร์ฟเวอร์ถือว่ารองรับ แล้วฝั่งเบราว์เซอร์ตรวจจริงตอน hydrate (ไม่ให้ HTML สองฝั่งไม่ตรงกัน)
   const supported = useSyncExternalStore(subscribeNever, d.isSupported, () => true);
 
   useEffect(() => {
-    const id = runId;
+    const id = runId, abort = abortRef;
     return () => {
       id.current++;
+      abort.current?.abort();
     };
   }, []);
+
+  const busy = phase.kind !== "idle";
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    // เปิดหน้าต่าง: โฟกัสหัวข้อ · ปิด: คืนโฟกัสให้ปุ่มถ่ายรูป (เหมือน ui/Sheet)
+    if (busy) headingRef.current?.focus(); // ทุกขั้น (โหลด/วางกรอบ/อ่าน) ให้โฟกัสอยู่ในหน้าต่างเสมอ
+    if (!busy && wasBusy.current) captureRef.current?.focus();
+    wasBusy.current = busy;
+  }, [busy, phase.kind]);
 
   async function onFile(file: File) {
     const id = ++runId.current;
@@ -102,24 +116,39 @@ export function OcrCapture({ onRead, deps }: OcrCaptureProps) {
 
   async function onConfirmCorners(image: PixelImage, corners: Quad) {
     const id = ++runId.current;
+    const abort = new AbortController();
+    abortRef.current = abort;
     setPhase({ kind: "reading" });
-    const outcome = await d.run(image, corners);
+    let outcome: OcrOutcome;
+    try {
+      outcome = await d.run(image, corners, abort.signal);
+    } catch {
+      outcome = { ok: false, failure: "failed" }; // กันหน้าค้างที่ "กำลังอ่าน"
+    }
     if (id !== runId.current) return;
     setPhase({ kind: "idle" }); // ทิ้งรูปเต็มทันที
     if (outcome.ok) onRead({ cells: outcome.cells, evidence: outcome.evidence });
-    else setMessage(FAILURE_MESSAGE[outcome.failure]);
+    else if (outcome.failure !== "aborted") setMessage(FAILURE_MESSAGE[outcome.failure]);
   }
 
   function cancel() {
     runId.current++;
+    abortRef.current?.abort();
     setPhase({ kind: "idle" });
   }
 
-  const busy = phase.kind !== "idle";
+  useEffect(() => {
+    if (!busy) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") cancel();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
   return (
     <section aria-label="อ่านค่าจากรูปหน้าจอ" className="flex flex-col gap-2">
       {supported ? (
-        <CaptureButton onFile={(f) => void onFile(f)} disabled={busy} />
+        <CaptureButton onFile={(f) => void onFile(f)} disabled={busy} inputRef={captureRef} />
       ) : (
         <p role="status" className="flex items-start gap-2 rounded-control border border-border bg-muted px-3.5 py-2.5">
           <AlertTriangle aria-hidden size={18} className="mt-1 shrink-0" />
@@ -139,7 +168,9 @@ export function OcrCapture({ onRead, deps }: OcrCaptureProps) {
       {phase.kind !== "idle" && (
         <div role="dialog" aria-modal="true" aria-label="อ่านค่าจากรูป" className="fixed inset-0 z-50 overflow-y-auto bg-background p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           <div className="mx-auto flex max-w-xl flex-col gap-4">
-            <h2 className="text-xl">วางกรอบรอบหน้าจอเครื่อง</h2>
+            <h2 ref={headingRef} tabIndex={-1} className="text-xl outline-none">
+              วางกรอบรอบหน้าจอเครื่อง
+            </h2>
             {phase.kind === "loading" && <p role="status">กำลังเปิดรูป…</p>}
             {phase.kind === "picking" && (
               <CornerPicker image={phase.image} initial={phase.initial} guessed={phase.guessed} onConfirm={(q) => void onConfirmCorners(phase.image, q)} onCancel={cancel} />
