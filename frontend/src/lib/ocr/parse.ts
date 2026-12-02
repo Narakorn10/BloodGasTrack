@@ -9,7 +9,7 @@ export type { CellKey } from "./layout";
 /** ผลดิบจาก OCR ของช่องเดียว (confidence 0–100 ตาม Tesseract) */
 export interface CellRead { key: CellKey; text: string; confidence: number }
 
-export type UnconfidentReason = "low_confidence" | "invalid" | "out_of_range" | "jump" | "unread";
+export type UnconfidentReason = "low_confidence" | "invalid" | "out_of_range" | "jump" | "unread" | "ambiguous";
 
 /** มั่นใจ = มีค่าแน่นอน; ไม่มั่นใจ = มีเหตุผลเสมอ (ค่าอาจยังเก็บไว้ให้คนตรวจได้ เช่น low_confidence/jump) */
 export type FieldReading =
@@ -29,6 +29,7 @@ const accept = (value: string | number, confidence: number): FieldReading =>
 export function parsePercentCell(r: CellRead): FieldReading {
   const text = r.text.trim();
   if (!/^\d+$/.test(text)) return fail("unread");
+  if (text.length > 1 && text.startsWith("0")) return fail("invalid"); // เช่น ขอบกรอบถูกอ่านเป็น 0 นำหน้า
   const n = Number(text);
   if (n > 100) return fail("out_of_range");
   return accept(n, r.confidence);
@@ -42,8 +43,33 @@ const isRealDate = (y: number, m: number, d: number) => {
 };
 const pad = (n: number) => String(n).padStart(2, "0");
 
-/** จุด = dd.mm, ทับ = mm/dd; ไม่มีปี → ปีที่ทำให้วันอยู่ในช่วง วันนี้−7 ถึง +120 วัน (today = yyyy-mm-dd เวลาไทย) */
+function parseToday(today: string): { y: number; m: number; d: number } {
+  const t = /^(\d{4})-(\d{2})-(\d{2})$/.exec(today);
+  const [y, m, d] = t ? [Number(t[1]), Number(t[2]), Number(t[3])] : [0, 0, 0];
+  if (!t || !isRealDate(y, m, d)) throw new Error("today must be a real date in yyyy-mm-dd");
+  return { y, m, d };
+}
+
+type DateGuess = { kind: "ok"; iso: string } | { kind: "invalid" } | { kind: "out_of_range" };
+
+/** วัน/เดือนนี้ตรงกับปีไหนที่อยู่ในช่วง วันนี้−7 ถึง +120 วัน */
+function guessYear(day: number, month: number, today: { y: number; m: number; d: number }): DateGuess {
+  const years = [today.y - 1, today.y, today.y + 1].filter((y) => isRealDate(y, month, day));
+  if (years.length === 0) return { kind: "invalid" };
+  const todayN = dayNumber(today.y, today.m, today.d);
+  const year = years.find((y) => {
+    const diff = dayNumber(y, month, day) - todayN;
+    return diff >= -EXPIRY_PAST_DAYS && diff <= EXPIRY_FUTURE_DAYS;
+  });
+  return year === undefined ? { kind: "out_of_range" } : { kind: "ok", iso: `${year}-${pad(month)}-${pad(day)}` };
+}
+
+/**
+ * จุด = dd.mm, ทับ = mm/dd; ไม่มีปี → ปีที่ทำให้วันอยู่ในช่วง วันนี้−7 ถึง +120 วัน (today = yyyy-mm-dd เวลาไทย)
+ * ถ้าสลับตีความ (OCR อ่านตัวคั่น "." กับ "/" สลับกันได้) แล้วยังเป็นวันที่ในช่วงและต่างกัน = "ambiguous" (เก็บค่าตามตัวคั่นไว้ให้คนตรวจ)
+ */
 export function parseExpiryCell(r: CellRead, today: string): FieldReading {
+  const now = parseToday(today);
   const text = r.text.trim();
   if (text === "") return fail("unread");
   const m = /^(\d{1,2})([./])(\d{1,2})$/.exec(text);
@@ -51,19 +77,12 @@ export function parseExpiryCell(r: CellRead, today: string): FieldReading {
   const [first, second] = [Number(m[1]), Number(m[3])];
   const [day, month] = m[2] === "." ? [first, second] : [second, first];
 
-  const t = /^(\d{4})-(\d{2})-(\d{2})$/.exec(today);
-  if (!t) throw new Error("today must be yyyy-mm-dd");
-  const [ty, tm, td] = [Number(t[1]), Number(t[2]), Number(t[3])];
-  const todayN = dayNumber(ty, tm, td);
-
-  const years = [ty - 1, ty, ty + 1].filter((y) => isRealDate(y, month, day));
-  if (years.length === 0) return fail("invalid");
-  const year = years.find((y) => {
-    const diff = dayNumber(y, month, day) - todayN;
-    return diff >= -EXPIRY_PAST_DAYS && diff <= EXPIRY_FUTURE_DAYS;
-  });
-  if (year === undefined) return fail("out_of_range");
-  return accept(`${year}-${pad(month)}-${pad(day)}`, r.confidence);
+  const guess = guessYear(day, month, now);
+  if (guess.kind === "invalid") return fail("invalid");
+  if (guess.kind === "out_of_range") return fail("out_of_range");
+  const swapped = guessYear(month, day, now);
+  if (swapped.kind === "ok" && swapped.iso !== guess.iso) return fail("ambiguous", guess.iso);
+  return accept(guess.iso, r.confidence);
 }
 
 const PERCENT_CELLS: Partial<Record<CellKey, "wash" | "reagent" | "qc">> = { washPct: "wash", reagentPct: "reagent", qcPct: "qc" };

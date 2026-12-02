@@ -18,6 +18,12 @@ describe("parsePercentCell", () => {
     }
   });
 
+  it("เลขศูนย์นำหน้า (OCR มักอ่านขอบกรอบเป็น 0) = ไม่มั่นใจ ไม่รับเป็น 81", () => {
+    for (const text of ["081", "0081", "00", "07"]) {
+      expect(parsePercentCell(cell("washPct", text))).toEqual({ value: null, confident: false, reason: "invalid" });
+    }
+  });
+
   it("เกิน 100 = out_of_range และทิ้งค่า", () => {
     expect(parsePercentCell(cell("washPct", "105"))).toEqual({ value: null, confident: false, reason: "out_of_range" });
   });
@@ -42,7 +48,7 @@ describe("parseExpiryCell (วันนี้ = 2026-12-02)", () => {
     expect(parse("12/20")).toEqual({ value: "2026-12-20", confident: true });
   });
   it("ข้ามปีใหม่", () => {
-    expect(parse("02.01")).toEqual({ value: "2027-01-02", confident: true });
+    expect(parse("20.01")).toEqual({ value: "2027-01-20", confident: true });
   });
   it("ย้อนหลังไม่เกิน 7 วันยังรับ", () => {
     expect(parse("28.11")).toEqual({ value: "2026-11-28", confident: true });
@@ -50,8 +56,9 @@ describe("parseExpiryCell (วันนี้ = 2026-12-02)", () => {
     expect(parse("24.11")).toEqual({ value: null, confident: false, reason: "out_of_range" });
   });
   it("ไปข้างหน้าไม่เกิน 120 วัน", () => {
-    expect(parse("01.04")).toEqual({ value: "2027-04-01", confident: true }); // +120
-    expect(parse("02.04")).toEqual({ value: null, confident: false, reason: "out_of_range" }); // +121
+    const at = (text: string) => parseExpiryCell(cell("washDate", text), "2026-11-30");
+    expect(at("30.03")).toEqual({ value: "2027-03-30", confident: true }); // +120
+    expect(at("31.03")).toEqual({ value: null, confident: false, reason: "out_of_range" }); // +121
   });
   it("ไม่มีปีไหนเข้าช่วง = out_of_range", () => {
     expect(parse("15.06")).toEqual({ value: null, confident: false, reason: "out_of_range" });
@@ -70,6 +77,23 @@ describe("parseExpiryCell (วันนี้ = 2026-12-02)", () => {
   it("29 ก.พ. ใช้ปีอธิกสุรทิน", () => {
     expect(parseExpiryCell(cell("washDate", "29.02"), "2028-01-10")).toEqual({ value: "2028-02-29", confident: true });
     expect(parseExpiryCell(cell("washDate", "29.02"), "2026-12-02").reason).toBe("invalid");
+  });
+  it("ตีความได้ทั้ง dd.mm และ mm/dd (OCR อ่านตัวคั่นผิดได้) = ambiguous เก็บค่าตามตัวคั่นไว้ให้คนตรวจ", () => {
+    expect(parse("03.01")).toEqual({ value: "2027-01-03", confident: false, reason: "ambiguous" });
+    expect(parse("03/01")).toEqual({ value: "2027-03-01", confident: false, reason: "ambiguous" });
+    expect(parse("02.01")).toEqual({ value: "2027-01-02", confident: false, reason: "ambiguous" });
+  });
+  it("สลับแล้วนอกช่วง/ไม่มีจริง = ยังมั่นใจได้", () => {
+    expect(parse("10.01")).toEqual({ value: "2027-01-10", confident: true }); // สลับ = 1 ต.ค. อยู่นอกช่วง
+    expect(parse("12/20")).toEqual({ value: "2026-12-20", confident: true }); // สลับ = เดือน 20
+  });
+  it("วัน = เดือน (สลับแล้วเหมือนเดิม) ไม่ใช่ ambiguous", () => {
+    expect(parseExpiryCell(cell("washDate", "05.05"), "2026-04-20")).toEqual({ value: "2026-05-05", confident: true });
+  });
+  it("today ที่ไม่ใช่วันที่จริง = โยนข้อผิดพลาด", () => {
+    for (const bad of ["2026-13-45", "2026-02-30", "26-12-02", ""]) {
+      expect(() => parseExpiryCell(cell("washDate", "15.12"), bad)).toThrow(/today/);
+    }
   });
   it("confidence ต่ำ = เก็บค่าแต่ไม่มั่นใจ", () => {
     expect(parse("15.12", 50)).toEqual({ value: "2026-12-15", confident: false, reason: "low_confidence" });
