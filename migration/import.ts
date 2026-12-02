@@ -5,7 +5,7 @@
 //     node migration/import.ts --input migration/exports/<โฟลเดอร์ส่งออก>
 //   เขียนจริง (เจ้าของใส่ connection string ใน environment เอง ห้ามใส่ใน repo/แชท/ล็อก):
 //     node --env-file=migration/.env.local migration/import.ts --input migration/exports/<โฟลเดอร์ส่งออก> --apply
-//   ตัวเลือก: --report <ไฟล์.json> (ค่าเริ่มต้น <โฟลเดอร์ส่งออก>/import-report.json) · --code <ไฟล์ Code.js> (ค่าเริ่มต้น Code.js ที่ root ของ repo)
+//   ตัวเลือก: --report <ไฟล์.json> (ค่าเริ่มต้น <โฟลเดอร์ส่งออก>/import-report.json) · --code <ไฟล์ Code.js> (ค่าเริ่มต้น migration/legacy/Code.js — สำเนาอ่านอย่างเดียวจากก่อน PR 25)
 //   โหมดผู้ใช้และหอเท่านั้น (ไม่นำเข้าประวัติ): เพิ่ม --sheets Wards,Users — อ่านเฉพาะ wards.json/users.json (ไม่เปิด records.json/logs.json แม้มีอยู่)
 //     ไม่เขียน reagent_status/audit_log · หอของผู้ใช้ต้องตรงกับแท็บ Wards (ไม่ตรง = หยุด ไม่สร้างหอเพิ่ม) · admin ไม่ผูกหอ (เห็นทุกหอ)
 //     role user = ward · ช่าง (technician) ผูกหลายหอได้ ช่อง Ward แยกด้วย , ; / หรือขึ้นบรรทัดใหม่ → ตาราง user_wards (ต้องรัน migration 0002 ก่อน)
@@ -251,7 +251,7 @@ export function preparePlan(opts: Pick<ImportOptions, "inputDir" | "codePath" | 
   const scope = opts.sheets ?? SHEET_NAMES;
   const set = readExport(opts.inputDir, scope);
   preflight(set, machineTz, scope);
-  const codePath = opts.codePath ?? fileURLToPath(new URL("../Code.js", import.meta.url));
+  const codePath = opts.codePath ?? fileURLToPath(new URL("legacy/Code.js", import.meta.url));
   let source: string;
   try {
     source = readFileSync(codePath, "utf8");

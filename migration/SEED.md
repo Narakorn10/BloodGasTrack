@@ -17,7 +17,7 @@
 
 ## ก่อนเริ่ม
 - Node 24 · เครื่องตั้งโซนเวลาเป็น `Asia/Bangkok` (ตัวนำเข้าหยุดเองถ้าไม่ใช่) · `psql` ในเครื่อง
-- ตัวนำเข้ายังอ่านชื่อหัวคอลัมน์จาก `Code.js` ที่ root ของ repo → **ต้องนำเข้าเสร็จก่อนขั้น 6.2** (ซึ่งลบ `Code.js`)
+- ตัวนำเข้าอ่านชื่อหัวคอลัมน์จาก `migration/legacy/Code.js` (สำเนาอ่านอย่างเดียวของ Code.js เดิม เก็บไว้หลัง PR 25 ลบ Code.js ที่ root)
 - ติดตั้งไดรเวอร์ชั่วคราว (ไม่แก้ `package.json`): `cd migration && npm install --no-save pg@8 && cd ..`
 - ไฟล์ส่งออกเป็นรูปแบบเดียวกับ `migration/export-sheets.gs` (`manifest.json`, `wards.json`, `users.json`; `spreadsheetTimeZone` ต้องเป็น `Asia/Bangkok`) ถ้าแปลงจาก xlsx ให้แปลงในเครื่องนี้เท่านั้น แล้ววางที่ `migration/exports/<โฟลเดอร์>/` (โฟลเดอร์นี้ถูก `.gitignore` กันไว้)
 

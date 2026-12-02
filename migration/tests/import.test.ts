@@ -23,7 +23,7 @@ import { connectFromEnv, describeError, ImportStop, renderReportText, runImport 
 import type { DbRunner } from "../import.ts";
 
 const ROOT = new URL("../../", import.meta.url);
-const CODE_PATH = fileURLToPath(new URL("Code.js", ROOT));
+const CODE_PATH = fileURLToPath(new URL("migration/legacy/Code.js", ROOT));
 const M2_SCRIPT = new URL("migration/export-sheets.gs", ROOT);
 const CODE = readFileSync(CODE_PATH, "utf8");
 
