@@ -1,6 +1,6 @@
 // จัดตำแหน่งรูป: เดากรอบจอ → แปลงให้ตรง 1000×750 → ตัดช่อง — ทำบน ImageData ล้วน ไม่ใช้ canvas
 import { solveHomography, applyHomography, type Pt, type Quad } from "./homography";
-import { OCR_LAYOUT, type CellKey } from "./layout";
+import { OCR_LAYOUT, STRIP_BOX, type CellKey } from "./layout";
 import { createImage, sampleBilinear, type PixelImage } from "./pixels";
 
 export type { Pt, Quad } from "./homography";
@@ -83,6 +83,20 @@ export function cropCell(warped: PixelImage, key: CellKey): { data: Uint8Clamped
   const c = cells[key];
   const x0 = Math.round(c.x * W), y0 = Math.round(c.y * H);
   const w = Math.round(c.w * W), h = Math.round(c.h * H);
+  const out = createImage(w, h);
+  for (let y = 0; y < h; y++) {
+    const from = ((y0 + y) * W + x0) * 4;
+    out.data.set(warped.data.subarray(from, from + w * 4), y * w * 4);
+  }
+  return out;
+}
+
+/** ตัดแถบสถานะ (STRIP_BOX) จากภาพที่แปลงตรงแล้ว เพื่อแสดงให้คนเทียบกับค่าที่อ่านได้ */
+export function cropStrip(warped: PixelImage): { data: Uint8ClampedArray; width: number; height: number } {
+  const { width: W, height: H } = OCR_LAYOUT;
+  if (warped.width !== W || warped.height !== H) throw new Error("cropStrip expects a warped 1000x750 image");
+  const x0 = Math.round(STRIP_BOX.x * W), y0 = Math.round(STRIP_BOX.y * H);
+  const w = Math.round(STRIP_BOX.w * W), h = Math.round(STRIP_BOX.h * H);
   const out = createImage(w, h);
   for (let y = 0; y < h; y++) {
     const from = ((y0 + y) * W + x0) * 4;

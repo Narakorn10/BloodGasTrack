@@ -112,3 +112,22 @@ describe("guessScreenCorners", () => {
     expect(guessScreenCorners(small)).toBeNull();
   });
 });
+
+describe("cropStrip (ภาพประกอบหน้ายืนยัน)", () => {
+  it("ตัดเฉพาะแถบสถานะตาม STRIP_BOX จากภาพที่แปลงตรงแล้ว และครอบคลุมทุกช่องที่อ่าน", async () => {
+    const { cropStrip } = await import("./image");
+    const { STRIP_BOX, OCR_LAYOUT } = await import("./layout");
+    const { createImage } = await import("./pixels");
+    const warped = createImage(OCR_LAYOUT.width, OCR_LAYOUT.height, [10, 20, 30]);
+    const strip = cropStrip(warped);
+    expect(strip.width).toBe(Math.round(STRIP_BOX.w * OCR_LAYOUT.width));
+    expect(strip.height).toBe(Math.round(STRIP_BOX.h * OCR_LAYOUT.height));
+    expect(strip.height).toBeLessThan(OCR_LAYOUT.height / 3); // ไม่ใช่รูปเต็ม
+    for (const c of Object.values(OCR_LAYOUT.cells)) {
+      expect(c.x).toBeGreaterThanOrEqual(STRIP_BOX.x);
+      expect(c.x + c.w).toBeLessThanOrEqual(STRIP_BOX.x + STRIP_BOX.w);
+      expect(c.y).toBeGreaterThanOrEqual(STRIP_BOX.y);
+      expect(c.y + c.h).toBeLessThanOrEqual(STRIP_BOX.y + STRIP_BOX.h);
+    }
+  });
+});
