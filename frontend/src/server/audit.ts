@@ -10,7 +10,7 @@ const WASTE_YES_TH = "ทิ้ง Waste";
 type R = Record<string, unknown>;
 const blank = (v: unknown) => v === null || v === undefined || v === "";
 
-// ย้ายจาก Code.js:803-862 แบบตรงตัว (audit.test.ts เทียบกับ Code.js ตัวจริง)
+// ย้ายจาก Code.js:803-862 แบบตรงตัว (audit.test.ts เทียบกับค่าคงที่ที่คัดจาก Code.js ใน commit 5465ef3)
 export function sameAuditValue(before: unknown, after: unknown): boolean {
   if (blank(before) && blank(after)) return true;
   return String(before) === String(after);
