@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createImage } from "./pixels";
-import { createOcrEngine, encodeBmp, OCR_ASSET_PATHS } from "./engine";
+import { createOcrEngine, encodeBmp, OcrEngineError, OCR_ASSET_PATHS } from "./engine";
 
 function fakeWorker(texts: Record<string, { text: string; confidence: number }> = {}) {
   const calls: { params: Record<string, string>[]; images: Uint8Array[] } = { params: [], images: [] };
@@ -89,3 +89,46 @@ describe("encodeBmp", () => {
     expect([bmp[topRowStart], bmp[topRowStart + 1], bmp[topRowStart + 2]]).toEqual([30, 20, 10]);
   });
 });
+
+describe("ข้อผิดพลาดของ engine (แยกชนิดได้ ไม่มีพาธ/ค่าที่อ่านใน message)", () => {
+  const SECRET = "/home/someone/ocr-samples/img_81.jpg";
+
+  it("สร้าง worker ไม่ได้ → OcrEngineError code=worker_load_failed และ message มีแต่รหัส", async () => {
+    const create = async () => { throw new Error(`Failed to fetch ${SECRET}`); };
+    const err = await createOcrEngine({ createWorker: create as never }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(OcrEngineError);
+    expect((err as OcrEngineError).code).toBe("worker_load_failed");
+    expect((err as OcrEngineError).message).toBe("worker_load_failed");
+    expect((err as OcrEngineError).cause).toBeUndefined();
+  });
+
+  it("เบราว์เซอร์ไม่รองรับ WASM/SIMD → code=wasm_unsupported", async () => {
+    const create = async () => { throw new Error("WebAssembly.instantiate(): SIMD unsupported"); };
+    const err = await createOcrEngine({ createWorker: create as never }).catch((e: unknown) => e);
+    expect((err as OcrEngineError).code).toBe("wasm_unsupported");
+    expect((err as OcrEngineError).message).toBe("wasm_unsupported");
+  });
+
+  it("recognize ล้ม → recognize_failed (ไม่เอาข้อความเดิมที่อาจมีค่าที่อ่านมาใส่) และ worker ยังถูก terminate ได้", async () => {
+    const { worker } = fakeWorker();
+    worker.recognize.mockRejectedValueOnce(new Error(`bad text "81" at ${SECRET}`));
+    const engine = await createOcrEngine({ createWorker: (async () => worker) as never });
+    const err = await engine.readCells([{ key: "washPct", image: createImage(8, 8, [255, 255, 255]) }]).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(OcrEngineError);
+    expect((err as OcrEngineError).code).toBe("recognize_failed");
+    expect(String((err as Error).message)).not.toMatch(/81|ocr-samples|jpg/);
+    await engine.dispose();
+    expect(worker.terminate).toHaveBeenCalledTimes(1);
+  });
+
+  it("errorHandler ที่ส่งให้ Tesseract ไม่ log และไม่โยนข้อความดิบ", async () => {
+    const { worker } = fakeWorker();
+    const create = vi.fn(async () => worker);
+    await createOcrEngine({ createWorker: create as never });
+    const opts = (create.mock.calls[0] as unknown as [string, number, { errorHandler: (e: unknown) => void }])[2];
+    const spies = (["log", "error", "warn"] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => undefined));
+    expect(() => opts.errorHandler(new Error(SECRET))).not.toThrow();
+    spies.forEach((sp) => { expect(sp).not.toHaveBeenCalled(); sp.mockRestore(); });
+  });
+});
+

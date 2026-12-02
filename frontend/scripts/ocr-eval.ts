@@ -7,7 +7,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import jpeg from "jpeg-js";
-import { createOcrEngine } from "../src/lib/ocr/engine";
+import { createOcrEngine, OcrEngineError } from "../src/lib/ocr/engine";
 import { guessScreenCorners, type Quad } from "../src/lib/ocr/image";
 import { readCellsFromImage } from "../src/lib/ocr/pipeline";
 import { toReadings, type FieldReading } from "../src/lib/ocr/parse";
@@ -26,14 +26,27 @@ function bangkokToday(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
 }
 
+/** รหัสของ OcrEngineError หรือชื่อชนิดข้อผิดพลาด (เช่น SyntaxError) / Node error code (เช่น ENOENT) — ไม่มี message */
+function safeErrorLabel(e: unknown): string {
+  if (e instanceof OcrEngineError) return `ocr_error:${e.code}`;
+  if (e instanceof UsageError) return `usage_error:${e.code}`;
+  const code = (e as { code?: unknown } | null)?.code;
+  if (typeof code === "string" && /^[A-Z0-9_]{1,40}$/.test(code)) return `error:${code}`;
+  return `error:${e instanceof Error ? e.name : "unknown"}`;
+}
+
+class UsageError extends Error {
+  constructor(readonly code: "missing_dir" | "no_images") { super(code); }
+}
+
 async function main() {
   const dir = arg("--dir");
-  if (!dir) throw new Error("ต้องระบุ --dir <โฟลเดอร์รูปนอก repo>");
+  if (!dir) throw new UsageError("missing_dir");
   const verbose = process.argv.includes("--verbose");
   const today = arg("--today") ?? bangkokToday();
   const labels = JSON.parse(readFileSync(join(dir, "labels.json"), "utf8")) as Record<string, Label>;
   const files = readdirSync(dir).filter((f) => /\.jpe?g$/i.test(f) && labels[f]).sort();
-  if (files.length === 0) throw new Error("ไม่พบรูป .jpg ที่มีใน labels.json");
+  if (files.length === 0) throw new UsageError("no_images");
 
   const engine = await createOcrEngine({ nodeLangDir: resolve(__dirname, "../public/ocr") });
 
@@ -85,6 +98,6 @@ async function main() {
 }
 
 main().catch((e: unknown) => {
-  console.error(e instanceof Error ? e.message : "error"); // ไม่พิมพ์ stack/ข้อมูลอื่น
+  console.error(safeErrorLabel(e)); // พิมพ์แค่รหัส/ชนิด ไม่พิมพ์ message/stack (อาจมีพาธหรือชื่อไฟล์รูป)
   process.exitCode = 1;
 });
