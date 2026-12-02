@@ -3,6 +3,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import bcrypt from "bcryptjs";
 import type { Db } from "./db";
 import { login } from "./actions/login";
+import { dispatch } from "./rpc";
 import { getSessionUser, SESSION_TTL_SECONDS } from "./auth";
 import { newServerDb } from "@/test/pglite-db";
 import { seedUser, seedUserWards, seedWard, sha256 } from "@/test/seed";
@@ -188,5 +189,68 @@ describe("getSessionUser: wards = หอที่เข้าถึงได้ 
     await seedUserWards(db, await seedUser(db, { username: "tech2", password: "pw1", role: "technician" }), [b]);
     expect((await getSessionUser(db, await tokenOf("tech1")))?.wards).toEqual(["WardA"]);
     expect((await getSessionUser(db, await tokenOf("tech2")))?.wards).toEqual(["WardB"]);
+  });
+});
+
+describe("logout: เพิกถอน session ฝั่งเซิร์ฟเวอร์ (งาน 2.1)", () => {
+  const loginToken = async (username: string) => ((await dispatch(db, { action: "login", username, password: "pw1" })) as { sessionToken: string }).sessionToken;
+  const revokedCount = async () => Number((await db.query("SELECT count(*)::int AS n FROM sessions WHERE revoked_at IS NOT NULL")).rows[0].n);
+  beforeEach(async () => {
+    const wid = await seedWard(db, "WardA");
+    await seedUser(db, { username: "nurse1", password: "pw1", ward: wid });
+    await seedUser(db, { username: "nurse2", password: "pw1", ward: wid });
+  });
+
+  it("logout ตอบ { success: true } แล้ว token เดิมเรียก getWards ได้ Unauthorized", async () => {
+    const t = await loginToken("nurse1");
+    expect(await dispatch(db, { action: "getWards", sessionToken: t })).toEqual({ success: true, wards: ["WardA"] });
+    expect(await dispatch(db, { action: "logout", sessionToken: t })).toEqual({ success: true });
+    expect(await dispatch(db, { action: "getWards", sessionToken: t })).toEqual({ success: false, message: "Unauthorized" });
+    expect(await getSessionUser(db, t)).toBeNull();
+    expect(await revokedCount()).toBe(1);
+  });
+
+  it("logout ด้วย token ที่หมดอายุแล้ว -> Unauthorized (ไม่ใช่ Internal error) และไม่แตะ session นั้น", async () => {
+    const t = await loginToken("nurse1");
+    await db.query("UPDATE sessions SET expires_at = now() - interval '1 second'");
+    expect(await dispatch(db, { action: "logout", sessionToken: t })).toEqual({ success: false, message: "Unauthorized" });
+    expect(await revokedCount()).toBe(0);
+  });
+
+  it("logout ซ้ำ / ไม่มี token / token มั่ว -> Unauthorized", async () => {
+    const t = await loginToken("nurse1");
+    await dispatch(db, { action: "logout", sessionToken: t });
+    for (const body of [{ action: "logout", sessionToken: t }, { action: "logout" }, { action: "logout", sessionToken: "x" }, { action: "logout", sessionToken: 5 }]) {
+      expect(await dispatch(db, body)).toEqual({ success: false, message: "Unauthorized" });
+    }
+  });
+
+  it("logout ไม่กระทบ session อื่นของผู้ใช้คนเดียวกัน และไม่กระทบผู้ใช้อื่น", async () => {
+    const a1 = await loginToken("nurse1");
+    const a2 = await loginToken("nurse1");
+    const b = await loginToken("nurse2");
+    expect(await dispatch(db, { action: "logout", sessionToken: a1 })).toEqual({ success: true });
+    expect(await getSessionUser(db, a1)).toBeNull();
+    expect(await getSessionUser(db, a2)).not.toBeNull();
+    expect(await getSessionUser(db, b)).not.toBeNull();
+    expect(await revokedCount()).toBe(1);
+  });
+
+  it("เวลาเพิกถอนไม่ถูกเขียนทับเมื่อมีการเพิกถอนอยู่แล้ว (UPDATE เฉพาะที่ยังไม่ถูก revoke)", async () => {
+    const t = await loginToken("nurse1");
+    await dispatch(db, { action: "logout", sessionToken: t });
+    const before = (await db.query("SELECT revoked_at FROM sessions")).rows[0].revoked_at;
+    await dispatch(db, { action: "logout", sessionToken: t });
+    expect((await db.query("SELECT revoked_at FROM sessions")).rows[0].revoked_at).toEqual(before);
+  });
+
+  it("role แอป (bgt_app) ทำ UPDATE sessions ได้ (migration ให้สิทธิ์ไว้แล้ว ไม่ต้องแก้ schema)", async () => {
+    const t = await loginToken("nurse1");
+    await pg.exec("SET ROLE bgt_app");
+    try {
+      expect(await dispatch(db, { action: "logout", sessionToken: t })).toEqual({ success: true });
+    } finally {
+      await pg.exec("RESET ROLE");
+    }
   });
 });
