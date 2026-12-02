@@ -66,6 +66,7 @@ async function newPage(opts: { blockWorker?: boolean } = {}) {
   return { ctx, page, log };
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function readPhoto(page: any, bytes: Uint8Array, tag: string) {
   await page.goto(`${BASE}/dashboard/record`);
   await page.waitForSelector("text=ถ่ายรูปหน้าจอ");
