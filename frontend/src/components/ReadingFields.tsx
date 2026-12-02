@@ -4,7 +4,7 @@ import { Field, inputClass } from "./ui/Field";
 import { focusCenter, PercentInput } from "./ui/PercentInput";
 
 type Keys = { pct: ReadingKey; expiry: ReadingKey; lot: ReadingKey };
-const SOURCE_HINT = { previous: "ค่าเดิม", ocr: "อ่านจากภาพ", manual: "" } as const;
+const SOURCE_HINT = { previous: "ค่าเดิม", ocr: "อ่านจากรูป", manual: "" } as const;
 
 interface ReadingFieldsProps {
   title: string;
@@ -26,7 +26,7 @@ export function ReadingFields({ title, keys, draft, errors, warnings, onChange }
   return (
     <fieldset className="flex flex-col gap-4 rounded-card border border-border bg-card p-4">
       <legend className="px-1 text-lg font-semibold">{title}</legend>
-      <Field label={`${title} เหลือ (%)`} error={errors[keys.pct]} aside={aside(keys.pct)}>
+      <Field label={`${title} เหลือ (%)`} error={errors[keys.pct]} warning={warnings[keys.pct]} aside={aside(keys.pct)}>
         <PercentInput name={keys.pct} value={text(draft[keys.pct].value)} source={draft[keys.pct].source} onChange={(v) => onChange(keys.pct, v)} />
       </Field>
       <Field label={`${title} วันหมดอายุ`} error={errors[keys.expiry]} warning={warnings[keys.expiry]} aside={aside(keys.expiry)}>

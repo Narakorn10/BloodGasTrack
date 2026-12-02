@@ -75,7 +75,7 @@ export function ReviewSheet({ draft, last, warnings, busy, error, evidence = nul
       {evidenceMissing && (
         <p className="flex items-start gap-2 rounded-control border border-warn bg-warn-soft px-3.5 py-2.5 text-warn">
           <AlertTriangle aria-hidden size={18} className="mt-1 shrink-0" />
-          <span>ไม่มีภาพประกอบ (ระบบไม่เก็บรูปไว้) ตรวจค่าที่อ่านจากรูปกับหน้าจอเครื่องแล้วติ๊ก "ตรวจแล้ว" ทุกช่อง</span>
+          <span>ไม่มีภาพประกอบ (ระบบไม่เก็บรูปไว้) ตรวจค่าที่อ่านจากรูปกับหน้าจอเครื่องแล้วติ๊ก “ตรวจแล้ว” ทุกช่อง</span>
         </p>
       )}
       {items.length === 0 ? (

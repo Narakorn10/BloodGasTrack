@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { guessScreenCorners } from "@/lib/ocr/image";
 import type { Quad } from "@/lib/ocr/homography";
 import { loadImage } from "@/lib/ocr/load-image";
@@ -49,6 +49,16 @@ type Phase =
   | { kind: "picking"; image: PixelImage; initial: Quad; guessed: boolean }
   | { kind: "reading" };
 
+const subscribeNever = () => () => undefined;
+
+function safeGuess(d: OcrCaptureDeps, image: PixelImage): Quad | null {
+  try {
+    return d.guess(image);
+  } catch {
+    return null;
+  }
+}
+
 interface OcrCaptureProps {
   onRead: (result: OcrCaptureResult) => void;
   deps?: Partial<OcrCaptureDeps>;
@@ -62,15 +72,14 @@ export function OcrCapture({ onRead, deps }: OcrCaptureProps) {
   const d = { ...defaultDeps, ...deps };
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [message, setMessage] = useState("");
-  const [supported, setSupported] = useState(true);
   const runId = useRef(0); // เพิ่มเมื่อยกเลิก/ถอด component: ผลของงานเก่าถูกทิ้ง
-  const depsRef = useRef(d);
-  depsRef.current = d;
+  // ฝั่งเซิร์ฟเวอร์ถือว่ารองรับ แล้วฝั่งเบราว์เซอร์ตรวจจริงตอน hydrate (ไม่ให้ HTML สองฝั่งไม่ตรงกัน)
+  const supported = useSyncExternalStore(subscribeNever, d.isSupported, () => true);
 
   useEffect(() => {
-    setSupported(depsRef.current.isSupported());
+    const id = runId;
     return () => {
-      runId.current++;
+      id.current++;
     };
   }, []);
 
@@ -81,14 +90,9 @@ export function OcrCapture({ onRead, deps }: OcrCaptureProps) {
     try {
       const image = await d.loadImage(file);
       if (id !== runId.current) return;
-      let guess: Quad | null = null;
-      try {
-        guess = d.guess(image);
-      } catch {
-        guess = null;
-      }
-      const ok = plausibleGuess(guess, image.width, image.height);
-      setPhase({ kind: "picking", image, initial: ok ? guess : defaultQuad(image.width, image.height), guessed: ok });
+      const guess = safeGuess(d, image);
+      const guessed = plausibleGuess(guess, image.width, image.height);
+      setPhase({ kind: "picking", image, initial: guessed ? guess : defaultQuad(image.width, image.height), guessed });
     } catch {
       if (id !== runId.current) return;
       setPhase({ kind: "idle" });
