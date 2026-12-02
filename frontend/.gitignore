@@ -42,3 +42,10 @@ next-env.d.ts
 
 # ไฟล์ชื่อผู้ใช้+รหัสของบัญชีทดสอบ preview (scripts/seed-preview.ts) — ห้ามขึ้น repo
 .seed-credentials.local
+
+# รูปและเฉลยสำหรับวัดผล OCR (scripts/ocr-eval.ts) — ต้องอยู่นอก repo; กันพลาดถ้าเผลอวางไว้ในนี้
+/ocr-samples/
+/scripts/**/*.jpg
+/scripts/**/*.jpeg
+/scripts/**/labels.json
+/scripts/ocr-samples/

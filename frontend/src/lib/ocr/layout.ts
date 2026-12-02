@@ -1,5 +1,5 @@
 // ตำแหน่งช่องบนรูปที่แปลงให้ตรงแล้ว (1000×750) เป็นสัดส่วน 0–1 ของรูป
-// หมายเหตุ: ค่าตัวเลขด้านล่างเป็นค่าตั้งต้นชั่วคราว (ยังไม่เคยวัดกับรูปจริง) — งาน O4 ปรับจากรูปทดสอบ
+// หมายเหตุ: ค่าตัวเลขด้านล่างเล็งจากรูปตัวอย่าง 3 รูป (ดูเฉพาะตำแหน่ง — ตัวเลขชิดขวาของแต่ละคอลัมน์) ยังไม่ใช่ผลวัดความแม่น — งาน O4 ปรับจากรูปทดสอบ 30 รูป
 export const CELL_KEYS = [
   "washPct", "reagentPct", "qcPct", "wastePct",
   "washDate", "reagentDate", "qcDate",
@@ -9,11 +9,10 @@ export type CellKey = (typeof CELL_KEYS)[number];
 
 export interface CellBox { x: number; y: number; w: number; h: number }
 
-const COLS = { wash: 0.06, reagent: 0.28, qc: 0.5, waste: 0.72 } as const;
-const COL_W = 0.2;
-const ROWS = { pct: { y: 0.58, h: 0.09 }, date: { y: 0.69, h: 0.07 }, time: { y: 0.78, h: 0.07 } } as const;
+const COLS = { wash: { x: 0.135, w: 0.1 }, reagent: { x: 0.3, w: 0.12 }, qc: { x: 0.44, w: 0.115 }, waste: { x: 0.6, w: 0.09 } } as const;
+const ROWS = { pct: { y: 0.32, h: 0.04 }, date: { y: 0.363, h: 0.04 }, time: { y: 0.41, h: 0.04 } } as const;
 
-const box = (col: keyof typeof COLS, row: keyof typeof ROWS): CellBox => ({ x: COLS[col], w: COL_W, ...ROWS[row] });
+const box = (col: keyof typeof COLS, row: keyof typeof ROWS): CellBox => ({ ...COLS[col], ...ROWS[row] });
 
 export const OCR_LAYOUT: { width: 1000; height: 750; cells: Record<CellKey, CellBox> } = {
   width: 1000,

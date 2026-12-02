@@ -1,0 +1,91 @@
+import { describe, expect, it, vi } from "vitest";
+import { createImage } from "./pixels";
+import { createOcrEngine, encodeBmp, OCR_ASSET_PATHS } from "./engine";
+
+function fakeWorker(texts: Record<string, { text: string; confidence: number }> = {}) {
+  const calls: { params: Record<string, string>[]; images: Uint8Array[] } = { params: [], images: [] };
+  let current: Record<string, string> = {};
+  let n = 0;
+  const worker = {
+    setParameters: vi.fn(async (p: Record<string, string>) => { current = { ...current, ...p }; calls.params.push({ ...current }); }),
+    recognize: vi.fn(async (img: Uint8Array) => {
+      calls.images.push(img);
+      const r = Object.values(texts)[n++] ?? { text: "", confidence: 0 };
+      return { data: { text: r.text + "\n", confidence: r.confidence } };
+    }),
+    terminate: vi.fn(async () => undefined),
+  };
+  return { worker, calls };
+}
+
+describe("createOcrEngine", () => {
+  it("ตั้ง workerPath/corePath/langPath เป็นไฟล์ในเว็บเอง (/ocr/...) ไม่มี URL ภายนอก และปิดแคช IndexedDB", async () => {
+    const { worker } = fakeWorker();
+    const create = vi.fn(async () => worker);
+    await createOcrEngine({ createWorker: create as never });
+    expect(create).toHaveBeenCalledTimes(1);
+    const [lang, , options] = create.mock.calls[0] as unknown as [string, number, Record<string, unknown>];
+    expect(lang).toBe("eng");
+    for (const k of ["workerPath", "corePath", "langPath"]) {
+      expect(String(options[k])).toMatch(/^\/ocr(\/|$)/);
+      expect(String(options[k])).not.toMatch(/https?:|\/\//);
+    }
+    expect(options.cacheMethod).toBe("none"); // ไม่เขียน IndexedDB
+    expect(options.workerBlobURL).toBe(false); // กัน importScripts ใน blob ที่ใช้ path สัมพัทธ์ไม่ได้
+    expect(OCR_ASSET_PATHS.worker).toBe("/ocr/worker.min.js");
+  });
+
+  it("อ่านช่อง: ตั้ง whitelist ตัวเลขสำหรับ % และ ตัวเลข ./: สำหรับวันที่ และคืน CellRead", async () => {
+    const { worker, calls } = fakeWorker({ a: { text: "57", confidence: 91.2 }, b: { text: "15.12", confidence: 88 } });
+    const engine = await createOcrEngine({ createWorker: (async () => worker) as never });
+    const img = createImage(20, 10, [255, 255, 255]);
+    const out = await engine.readCells([{ key: "washPct", image: img }, { key: "washDate", image: img }]);
+    expect(out).toEqual([
+      { key: "washPct", text: "57", confidence: 91.2 },
+      { key: "washDate", text: "15.12", confidence: 88 },
+    ]);
+    expect(calls.params.some((p) => p.tessedit_char_whitelist === "0123456789")).toBe(true);
+    expect(calls.params.some((p) => p.tessedit_char_whitelist === "0123456789./:")).toBe(true);
+    expect(calls.params.every((p) => p.tessedit_pageseg_mode === "7")).toBe(true);
+    // ภาพที่ส่งให้ OCR เป็น BMP
+    expect(String.fromCharCode(calls.images[0][0], calls.images[0][1])).toBe("BM");
+  });
+
+  it("ผลลัพธ์เรียงตามลำดับที่ขอ แม้ช่องต่างชนิดสลับกัน", async () => {
+    const { worker } = fakeWorker({ a: { text: "1", confidence: 90 }, b: { text: "2", confidence: 90 }, c: { text: "3", confidence: 90 } });
+    const engine = await createOcrEngine({ createWorker: (async () => worker) as never });
+    const img = createImage(8, 8, [255, 255, 255]);
+    const out = await engine.readCells([{ key: "washPct", image: img }, { key: "washDate", image: img }, { key: "qcPct", image: img }]);
+    expect(out.map((c) => c.key)).toEqual(["washPct", "washDate", "qcPct"]);
+  });
+
+  it("dispose() เรียก worker.terminate()", async () => {
+    const { worker } = fakeWorker();
+    const engine = await createOcrEngine({ createWorker: (async () => worker) as never });
+    await engine.dispose();
+    expect(worker.terminate).toHaveBeenCalledTimes(1);
+  });
+
+  it("OCR ล้ม → โยน error โดยไม่มีข้อความที่อ่านได้/ภาพใน error", async () => {
+    const { worker } = fakeWorker();
+    worker.recognize.mockRejectedValueOnce(new Error("boom"));
+    const engine = await createOcrEngine({ createWorker: (async () => worker) as never });
+    await expect(engine.readCells([{ key: "washPct", image: createImage(4, 4) }])).rejects.toThrow();
+  });
+});
+
+describe("encodeBmp", () => {
+  it("หัว BMP ถูกต้อง: ขนาด ความกว้าง/สูง 24 บิต และพิกเซลเรียง BGR จากล่างขึ้นบน", () => {
+    const img = createImage(3, 2, [0, 0, 0]);
+    img.data[0] = 10; img.data[1] = 20; img.data[2] = 30; // (0,0) บนซ้าย
+    const bmp = encodeBmp(img);
+    const dv = new DataView(bmp.buffer, bmp.byteOffset, bmp.byteLength);
+    expect(dv.getUint32(2, true)).toBe(bmp.length);
+    expect(dv.getInt32(18, true)).toBe(3);
+    expect(dv.getInt32(22, true)).toBe(2);
+    expect(dv.getUint16(28, true)).toBe(24);
+    const rowSize = 12; // 3*3=9 → ปัดเป็น 12
+    const topRowStart = dv.getUint32(10, true) + rowSize; // แถวบนอยู่ท้ายไฟล์
+    expect([bmp[topRowStart], bmp[topRowStart + 1], bmp[topRowStart + 2]]).toEqual([30, 20, 10]);
+  });
+});
