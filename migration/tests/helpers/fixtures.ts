@@ -91,6 +91,23 @@ export function messySpec(): ExportSpec {
   return { Wards: wards, Users: users, Records: records, Logs: logs };
 }
 
+// ชุดข้อมูลสมมติสำหรับโหมด --sheets Wards,Users (งาน 1.1): ไม่มี Records/Logs เลย
+// ชื่อหอ/ผู้ใช้ทั้งหมดเป็นค่าสมมติ (ไม่ใช่ข้อมูลจริง) · ช่อง Ward ของ admin เป็นรายชื่อหอหลายหอแบบที่พบในชีตจริง
+export const SEED_WARDS = ["หอทดสอบ A", "หอทดสอบ B", "หอทดสอบ C"];
+export function seedSpec(): ExportSpec {
+  return {
+    Wards: [["Ward"], ...SEED_WARDS.map((w) => [w])],
+    Users: [
+      USER_HEADERS_NO_PW,
+      ["seed_admin", "ผู้ดูแลสมมติ", "admin", "TRUE", "หอทดสอบ A, หอทดสอบ B\nหอทดสอบ C", ""],
+      ["seed_user_a", "ผู้ใช้สมมติ A", "user", "TRUE", "หอทดสอบ A", ""],
+      ["seed_ward_b", "ผู้ใช้สมมติ B", "ward", "TRUE", " หอทดสอบ b ", ""],
+      ["seed_tech", "ช่างสมมติ", "technician", "TRUE", "หอทดสอบ A; หอทดสอบ C", "บริษัททดสอบ"],
+    ],
+  };
+}
+export const withUsers = (spec: ExportSpec, rows: Rows): ExportSpec => ({ ...spec, Users: [USER_HEADERS_NO_PW, ...rows] });
+
 // ---------- ตัวช่วยฐานข้อมูล ----------
 export function runnerOf(db: PGlite): DbRunner {
   return {

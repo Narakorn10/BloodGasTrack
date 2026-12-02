@@ -4,11 +4,33 @@
 // toObj_ ใช้ตัวอ่านวันที่แบบเวลาท้องถิ่น จึงต้องรันในเวลา Asia/Bangkok (import.ts ตรวจและหยุดถ้าไม่ใช่)
 import vm from "node:vm";
 
+// หยุดนำเข้า/ตรวจ พร้อมรหัสเหตุผล (อยู่ที่นี่เพราะตัวแปลงเป็นฝ่ายตรวจพบเรื่องหอ/ผู้ใช้; import.ts ส่งออกต่อให้ใช้ชื่อเดิม)
+export class ImportStop extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "ImportStop";
+    this.code = code;
+  }
+}
+
 export const REQUIRED_TZ = "Asia/Bangkok";
 export const DEFAULT_WASTE = "ไม่ได้ทิ้ง Waste";
 export const WASTE_VALUES = ["ทิ้ง Waste", DEFAULT_WASTE];
 export const SHEET_NAMES = ["Wards", "Users", "Records", "Logs"] as const;
 export type SheetName = (typeof SHEET_NAMES)[number];
+
+// โหมด --sheets: ตอนนี้รองรับเฉพาะ Wards + Users (ผู้ใช้และหอ ไม่นำเข้าประวัติ)
+export const SEED_SHEETS: readonly SheetName[] = ["Wards", "Users"];
+// ไม่ใส่ --sheets = null (โหมดเดิมทุกอย่าง); ค่าอื่นนอกจาก Wards,Users (ครบทั้งสองชีต ไม่ซ้ำ) = หยุด
+export function parseSheetsOption(value: string | undefined): readonly SheetName[] | null {
+  if (value === undefined) return null;
+  const names = value.split(",").map((s) => s.trim().toLowerCase());
+  const picked = names.map((n) => SHEET_NAMES.find((s) => s.toLowerCase() === n));
+  const ok = picked.length === SEED_SHEETS.length && picked.every((p) => p !== undefined) && SEED_SHEETS.every((s) => picked.includes(s));
+  if (!ok) throw new ImportStop("sheets_unsupported", "--sheets รองรับเฉพาะ Wards,Users (ผู้ใช้และหอ ไม่นำเข้าประวัติ) — ไม่ใส่ --sheets เพื่อนำเข้าครบทั้ง 4 ชีต");
+  return SEED_SHEETS;
+}
 
 export type Cell = string | number | boolean | null;
 export interface SheetData {
@@ -23,7 +45,13 @@ export interface SheetData {
 }
 export interface ExportFile { sheet: string; exportedAt: string; spreadsheetTimeZone: string; data: SheetData }
 export interface Manifest { exportedAt: string; spreadsheetTimeZone: string; missingSheets: string[] }
-export interface ExportSet { manifest: Manifest; files: Record<SheetName, ExportFile> }
+// ชีตที่ไม่ได้อยู่ในขอบเขต (--sheets) ไม่ถูกอ่าน จึงไม่มีในรายการนี้
+export interface ExportSet { manifest: Manifest; files: Partial<Record<SheetName, ExportFile>> }
+export function fileOf(set: ExportSet, name: SheetName): ExportFile {
+  const f = set.files[name];
+  if (!f) throw new Error(`ภายใน: ไม่ได้อ่านชีต ${name}`);
+  return f;
+}
 
 export interface Flag { sheet: string; row: number; column?: string; type: string; detail?: string }
 export interface Reject { sheet: string; row: number; reason: string }
@@ -40,6 +68,8 @@ export interface Report {
   flagCounts: Record<string, number>;
   flags: Flag[];
   rejects: Reject[];
+  // มีเฉพาะโหมด --sheets: ชีตที่ไม่ได้อ่านและไม่ได้นำเข้า
+  skippedSheets?: string[];
 }
 
 export interface WardRow { name: string; key: string; inWardsSheet: boolean; sheetRow?: number }
@@ -51,6 +81,8 @@ export interface Plan {
   batchId: string;
   wards: WardRow[];
   users: UserRow[];
+  // ช่าง (technician) ดูแลหลายหอ → แถวของ user_wards (มีเฉพาะโหมด --sheets)
+  userWards: { userKey: string; wardKey: string }[];
   status: StatusRow[];
   audit: AuditRow[];
   raw: RawRow[];
@@ -169,11 +201,12 @@ export function passwordLikeCells(file: ExportFile): { row: number; column: numb
   return out;
 }
 
-export function missingRequiredHeaders(set: ExportSet, code: SheetCode): Record<string, string[]> {
+export function missingRequiredHeaders(set: ExportSet, code: SheetCode, sheets: readonly SheetName[] = SHEET_NAMES): Record<string, string[]> {
   const out: Record<string, string[]> = {};
-  const has = (sheet: SheetName, name: string) => set.files[sheet].data.headers.some((h) => norm(h) === norm(name));
+  const has = (sheet: SheetName, name: string) => fileOf(set, sheet).data.headers.some((h) => norm(h) === norm(name));
   for (const sheet of ["Records", "Logs"] as const) {
-    const miss = code.baseHeaders.filter((h) => !set.files[sheet].data.headers.includes(h));
+    if (!sheets.includes(sheet)) continue;
+    const miss = code.baseHeaders.filter((h) => !fileOf(set, sheet).data.headers.includes(h));
     if (miss.length) out[sheet] = miss; // ถ้าขาด Code.js จะอ่านคอลัมน์ผิดตัวเงียบ ๆ (getColMap_ ถอยไปใช้ตำแหน่งเดิม)
   }
   if (!has("Users", "Username")) out.Users = ["Username"];
@@ -326,7 +359,16 @@ function convertCommon(
 }
 
 // ---------- สร้างแผนนำเข้า ----------
-export function buildPlan(set: ExportSet, code: SheetCode, machineTimeZone: string): Plan {
+// ช่องหอของช่างแยกหลายหอด้วย , ; / หรือขึ้นบรรทัดใหม่
+const splitWardCell = (cell: string): string[] => cell.split(/[,;/\r\n]+/).map((s) => s.trim()).filter((s) => s !== "");
+
+// only: ชีตที่นำเข้า (ไม่ใส่ = ทั้ง 4 ชีต โหมดเดิมทุกอย่าง) · ใส่ = โหมด --sheets: หอของผู้ใช้ต้องตรงกับแท็บ Wards, admin ไม่ผูกหอ, ช่างหลายหอลง user_wards
+export function buildPlan(set: ExportSet, code: SheetCode, machineTimeZone: string, only?: readonly SheetName[]): Plan {
+  const seed = only !== undefined;
+  const scope: readonly SheetName[] = only ?? SHEET_NAMES;
+  const inScope = (n: SheetName) => scope.includes(n);
+  const userWards: Plan["userWards"] = [];
+  const stops: { code: string; row: number }[] = [];
   const c = new Collector();
   const wards = new Map<string, WardRow>();
   const wardFlagged = new Set<string>();
@@ -342,7 +384,7 @@ export function buildPlan(set: ExportSet, code: SheetCode, machineTimeZone: stri
 
   // --- Wards ---
   {
-    const { data } = set.files.Wards;
+    const { data } = fileOf(set, "Wards");
     const keys = rawKeys(data.headers, "Wards", c, ["Ward"], data);
     const wi = data.headers.findIndex((h) => norm(h) === "ward");
     for (let r = 1; r < data.rowCount; r++) {
@@ -365,8 +407,8 @@ export function buildPlan(set: ExportSet, code: SheetCode, machineTimeZone: stri
   // --- Users (ไม่มีรหัสผ่านในไฟล์: มีแฮช SHA-256 เดิมในคอลัมน์ legacySha256 → legacy_sha256, ไม่มี → must_reset) ---
   const users: UserRow[] = [];
   {
-    const { data } = set.files.Users;
-    const iLegacy = legacyColumnIndex(set.files.Users);
+    const { data } = fileOf(set, "Users");
+    const iLegacy = legacyColumnIndex(fileOf(set, "Users"));
     const keys = rawKeys(data.headers, "Users", c, [...code.userHeaders.filter((h) => norm(h) !== "password"), LEGACY_SHA256_HEADER], data, true);
     if (iLegacy >= 0) keys[iLegacy] = null; // แฮชไม่เข้า import_raw (ค่าอยู่ที่ users.legacy_sha256 ที่เดียว) และไม่ติดธง unknown_column
     const at = (name: string) => data.headers.findIndex((h) => norm(h) === norm(name));
@@ -385,7 +427,8 @@ export function buildPlan(set: ExportSet, code: SheetCode, machineTimeZone: stri
       const roleRaw = cell(r, iR);
       const roleLower = roleRaw.toLowerCase();
       const role = roleLower === "admin" ? "admin" : roleLower === "technician" ? "technician" : "ward";
-      if (!["admin", "technician", "ward"].includes(roleLower)) c.flag("Users", row, "role_unrecognized", "Role", roleRaw === "" ? "(ว่าง)" : roleRaw);
+      // โหมด --sheets: role "user" ของชีตเดิมคือผู้ใช้ประจำหอ (= ward) ไม่ใช่ role แปลก
+      if (!(seed ? ["admin", "technician", "ward", "user"] : ["admin", "technician", "ward"]).includes(roleLower)) c.flag("Users", row, "role_unrecognized", "Role", roleRaw === "" ? "(ว่าง)" : roleRaw);
       const activeRaw = cell(r, iA);
       const activeLower = activeRaw.toLowerCase();
       const active = !["false", "0", "no", "inactive"].includes(activeLower); // กฎเดียวกับ login() ใน Code.js: ว่างหรือค่าอื่น = ใช้งานได้
@@ -393,16 +436,48 @@ export function buildPlan(set: ExportSet, code: SheetCode, machineTimeZone: stri
       else if (active && !["true", "1", "yes", "active"].includes(activeLower)) c.flag("Users", row, "active_unrecognized", "Active", activeRaw);
       const wardName = cell(r, iW);
       const hash = iLegacy >= 0 ? cell(r, iLegacy) : "";
-      users.push({ username, fullName: cell(r, iF), role, roleRaw, wardKey: wardName === "" ? null : useWard(wardName, "Users", row), company: cell(r, iC), active, sheetRow: row, legacySha256: LEGACY_SHA256_PATTERN.test(hash) ? hash : null });
+      let wardKey: string | null;
+      if (!seed) {
+        wardKey = wardName === "" ? null : useWard(wardName, "Users", row);
+      } else {
+        // หอต้องมีอยู่ในแท็บ Wards เท่านั้น (ไม่สร้างหอเพิ่มจากช่อง Ward ของผู้ใช้) — ไม่ตรง = หยุด (เก็บเลขแถวไว้บอกทั้งหมดทีเดียว)
+        const known = (name: string): string | null => (wards.get(norm(name))?.inWardsSheet ? norm(name) : null);
+        wardKey = null;
+        if (role === "admin") {
+          // admin เห็นทุกหอ: ช่อง Ward (ในชีตจริงเป็นรายชื่อหลายหอ) ไม่ผูกกับหอใดและไม่สร้างหอ
+          if (wardName !== "") c.flag("Users", row, "admin_ward_ignored", "Ward");
+        } else if (role === "technician") {
+          const names = splitWardCell(wardName);
+          if (names.length === 0) stops.push({ code: "technician_no_ward", row });
+          for (const n of names) {
+            const k = known(n);
+            if (k === null) stops.push({ code: "ward_unknown_for_user", row });
+            else if (!userWards.some((x) => x.userKey === ukey && x.wardKey === k)) userWards.push({ userKey: ukey, wardKey: k });
+          }
+        } else {
+          wardKey = wardName === "" ? null : known(wardName);
+          if (wardKey === null) stops.push({ code: "ward_unknown_for_user", row });
+        }
+      }
+      users.push({ username, fullName: cell(r, iF), role, roleRaw, wardKey, company: cell(r, iC), active, sheetRow: row, legacySha256: LEGACY_SHA256_PATTERN.test(hash) ? hash : null });
       c.accepted("Users");
     }
+  }
+  if (stops.length > 0) {
+    const text: Record<string, string> = {
+      ward_unknown_for_user: "ผู้ใช้ที่ช่อง Ward ว่างหรือไม่ตรงกับหอใดในแท็บ Wards (ไม่สร้างหอเพิ่มให้)",
+      technician_no_ward: "ช่างที่ช่อง Ward ว่าง (ไม่ตีความว่าเข้าได้ทุกหอ)",
+    };
+    const codes = [...new Set(stops.map((s) => s.code))];
+    const detail = codes.map((cd) => `${text[cd]}: แถว ${[...new Set(stops.filter((s) => s.code === cd).map((s) => s.row))].join(", ")}`).join(" · ");
+    throw new ImportStop(codes[0], `${detail} — หยุดทันที ไม่นำเข้า ไม่แสดงชื่อ แก้ชีต Users/Wards แล้วส่งออกใหม่`);
   }
   const userKeys = new Set(users.map((u) => norm(u.username)));
 
   // --- Records → reagent_status (หอละ 1 แถว: ใช้แถวสุดท้ายเหมือน getLastRecord_) ---
   const status: StatusRow[] = [];
-  {
-    const { data } = set.files.Records;
+  if (inScope("Records")) {
+    const { data } = fileOf(set, "Records");
     const keys = rawKeys(data.headers, "Records", c, code.recordHeaders, data);
     for (const h of code.recordHeaders.filter((x) => !code.baseHeaders.includes(x))) {
       if (!data.headers.includes(h)) c.flag("Records", 1, "header_missing", h, h);
@@ -454,8 +529,8 @@ export function buildPlan(set: ExportSet, code: SheetCode, machineTimeZone: stri
 
   // --- Logs → audit_log (เก็บทุกแถว ไม่ลบประวัติ) ---
   const audit: AuditRow[] = [];
-  {
-    const { data } = set.files.Logs;
+  if (inScope("Logs")) {
+    const { data } = fileOf(set, "Logs");
     const keys = rawKeys(data.headers, "Logs", c, code.logHeaders, data);
     for (const h of code.logHeaders.filter((x) => !code.baseHeaders.includes(x))) {
       if (!data.headers.includes(h)) c.flag("Logs", 1, "header_missing", h, h);
@@ -509,8 +584,8 @@ export function buildPlan(set: ExportSet, code: SheetCode, machineTimeZone: stri
 
   // --- รายงาน ---
   const sheets: Record<string, SheetCounts> = {};
-  for (const name of SHEET_NAMES) {
-    const total = Math.max(0, set.files[name].data.rowCount - 1);
+  for (const name of scope) {
+    const total = Math.max(0, fileOf(set, name).data.rowCount - 1);
     const mine = c.rejects.filter((x) => x.sheet === name);
     const rejectReasons: Record<string, number> = {};
     for (const x of mine) rejectReasons[x.reason] = (rejectReasons[x.reason] ?? 0) + 1;
@@ -520,18 +595,21 @@ export function buildPlan(set: ExportSet, code: SheetCode, machineTimeZone: stri
   const flagCounts: Record<string, number> = {};
   for (const f of c.flags) flagCounts[f.type] = (flagCounts[f.type] ?? 0) + 1;
   const wardRows = [...wards.values()];
-  const batchId = `sheets-${set.manifest.exportedAt}`;
+  const batchId = `${seed ? "seed" : "sheets"}-${set.manifest.exportedAt}`;
   const report: Report = {
     mode: "dry-run",
     batchId,
     exportedAt: set.manifest.exportedAt,
     timeZone: { machine: machineTimeZone, sheet: set.manifest.spreadsheetTimeZone },
     sheets,
-    tables: { wards: wardRows.length, users: users.length, reagent_status: status.length, audit_log: audit.length, import_raw: c.raw.length },
+    tables: seed
+      ? { wards: wardRows.length, users: users.length, user_wards: userWards.length, import_raw: c.raw.length }
+      : { wards: wardRows.length, users: users.length, reagent_status: status.length, audit_log: audit.length, import_raw: c.raw.length },
     passwords: { legacy_sha256: users.filter((u) => u.legacySha256 !== null).length, must_reset: users.filter((u) => u.legacySha256 === null).length },
     flagCounts,
     flags: c.flags,
     rejects: c.rejects,
+    ...(seed ? { skippedSheets: SHEET_NAMES.filter((n) => !inScope(n)) } : {}),
   };
-  return { batchId, wards: wardRows, users, status, audit, raw: c.raw, report };
+  return { batchId, wards: wardRows, users, userWards, status, audit, raw: c.raw, report };
 }
