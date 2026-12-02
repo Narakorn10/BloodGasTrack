@@ -3,7 +3,7 @@
 // ข้อมูลทั้งหมดเป็นค่าสมมติ ไม่มีรหัสผ่านจริง ไม่ต่อ Neon / Vercel / Google Sheets
 import type { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { applyMigration, asApp, failure, newDb, newEmptyDb, readMigration } from "../../test/pglite";
+import { applyMigration, asApp, failure, newDb, newDbAt0001, newEmptyDb, readMigration } from "../../test/pglite";
 
 const SHA256_OF_NOTHING = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"; // ค่าแฮชตัวอย่าง 64 ตัวฐาน 16 (ไม่ใช่รหัสของใคร)
 const BCRYPT_LIKE = "$2b$10$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ01234"; // รูปแบบสมมติ ขึ้นต้น $2
@@ -19,6 +19,7 @@ const EXPECTED_TABLES = [
   "login_attempts",
   "reagent_status",
   "sessions",
+  "user_wards",
   "users",
   "wards",
 ];
@@ -50,7 +51,7 @@ async function publicTables(d: PGlite): Promise<string[]> {
 }
 
 describe("P1: สร้างสคีมาได้ และมีตารางครบ", () => {
-  it("รัน 0001_init.sql แล้วมีตารางตามแผนครบ 12 ตาราง ไม่เกิน", async () => {
+  it("รัน 0001 + 0002 แล้วมีตารางครบ 13 ตาราง ไม่เกิน", async () => {
     expect(await publicTables(db)).toEqual(EXPECTED_TABLES);
   });
 });
@@ -294,7 +295,7 @@ describe("line_pending: ต้องตั้ง consumed_at ก่อนสร�
 });
 
 describe("ไฟล์ migration ไม่มีรหัสผ่านหรือความลับ", () => {
-  for (const file of ["0001_init.sql", "0001_init_rollback.sql"]) {
+  for (const file of ["0001_init.sql", "0001_init_rollback.sql", "0002_user_wards.sql", "0002_user_wards_rollback.sql"]) {
     it(`${file} ไม่มีรหัสผ่าน แฮชรหัส หรือ connection string`, () => {
       const text = readMigration(file);
       expect(text).not.toMatch(/PASSWORD\s+'/i); // CREATE ROLE ... PASSWORD '...'
@@ -310,24 +311,75 @@ describe("ไฟล์ migration ไม่มีรหัสผ่านหร�
 describe("ไฟล์ย้อนกลับ (rollback)", () => {
   it("ลบตารางครบและ role แอป แล้วรันซ้ำได้ ไม่ error", async () => {
     expect((await publicTables(db)).length).toBe(EXPECTED_TABLES.length);
+    await applyMigration(db, "0002_user_wards_rollback.sql");
     await applyMigration(db, "0001_init_rollback.sql");
     expect(await publicTables(db)).toEqual([]);
     const role = await db.query("SELECT 1 FROM pg_roles WHERE rolname = 'bgt_app'");
     expect(role.rows).toHaveLength(0);
-    await applyMigration(db, "0001_init_rollback.sql"); // รันซ้ำ
+    await applyMigration(db, "0002_user_wards_rollback.sql"); // รันซ้ำ
+    await applyMigration(db, "0001_init_rollback.sql");
     expect(await publicTables(db)).toEqual([]);
   });
 
   it("ย้อนกลับแล้วรัน 0001_init.sql ใหม่ได้ (วนซ้อมได้) และบนฐานว่างก็ย้อนกลับได้โดยไม่ error", async () => {
+    await applyMigration(db, "0002_user_wards_rollback.sql");
     await applyMigration(db, "0001_init_rollback.sql");
     await applyMigration(db, "0001_init.sql");
+    await applyMigration(db, "0002_user_wards.sql");
     expect(await publicTables(db)).toEqual(EXPECTED_TABLES);
     const empty = newEmptyDb();
     try {
+      await applyMigration(empty, "0002_user_wards_rollback.sql");
       await applyMigration(empty, "0001_init_rollback.sql");
       expect(await publicTables(empty)).toEqual([]);
     } finally {
       await empty.close();
+    }
+  });
+});
+
+describe("0002: user_wards (ช่างดูแลหลายหอ)", () => {
+  it("เก็บคู่ (ผู้ใช้, หอ) ได้ ซ้ำคู่เดิมไม่ได้ และต้องอ้างผู้ใช้/หอที่มีจริง", async () => {
+    const w1 = await addWard("WardA");
+    const w2 = await addWard("WardB");
+    const u = await addUser("tech1");
+    expect(await failure(db, "INSERT INTO user_wards(user_id, ward_id) VALUES ($1, $2)", [u, w1])).toBeNull();
+    expect(await failure(db, "INSERT INTO user_wards(user_id, ward_id) VALUES ($1, $2)", [u, w2])).toBeNull();
+    expect(await failure(db, "INSERT INTO user_wards(user_id, ward_id) VALUES ($1, $2)", [u, w1])).toMatch(/unique|duplicate/i);
+    expect(await failure(db, "INSERT INTO user_wards(user_id, ward_id) VALUES ($1, $2)", [u + 100, w1])).toMatch(/foreign key/i);
+    expect(await failure(db, "INSERT INTO user_wards(user_id, ward_id) VALUES ($1, $2)", [u, w2 + 100])).toMatch(/foreign key/i);
+  });
+
+  it("role แอป (bgt_app) อ่านได้อย่างเดียว: เพิ่ม/แก้/ลบไม่ได้", async () => {
+    const w = await addWard("WardA");
+    const u = await addUser("tech1");
+    await db.query("INSERT INTO user_wards(user_id, ward_id) VALUES ($1, $2)", [u, w]);
+    const sel = await asApp(db, () => failure(db, "SELECT * FROM user_wards"));
+    expect(sel).toBeNull();
+    for (const sql of ["INSERT INTO user_wards(user_id, ward_id) VALUES (1, 1)", "UPDATE user_wards SET ward_id = ward_id", "DELETE FROM user_wards"]) {
+      expect(await asApp(db, () => failure(db, sql)), sql).toMatch(/permission denied/i);
+    }
+  });
+
+  it("rollback 0002 ลบแค่ user_wards: 0001 ยังสมบูรณ์ (ตารางเดิมและข้อมูลเดิมอยู่ครบ) และรันซ้ำได้", async () => {
+    const w = await addWard("WardA");
+    await addUser("nurse1", w);
+    await applyMigration(db, "0002_user_wards_rollback.sql");
+    await applyMigration(db, "0002_user_wards_rollback.sql");
+    expect(await publicTables(db)).toEqual(EXPECTED_TABLES.filter((t) => t !== "user_wards"));
+    const r = await db.query<{ n: number }>("SELECT count(*)::int AS n FROM users");
+    expect(r.rows[0].n).toBe(1);
+    await applyMigration(db, "0002_user_wards.sql"); // ใส่กลับได้
+    expect(await publicTables(db)).toEqual(EXPECTED_TABLES);
+  });
+
+  it("0002 บนฐานที่รันถึง 0001 เท่านั้น ใช้ได้ (ลำดับ migration)", async () => {
+    const d = await newDbAt0001();
+    try {
+      await applyMigration(d, "0002_user_wards.sql");
+      expect(await publicTables(d)).toEqual(EXPECTED_TABLES);
+    } finally {
+      await d.close();
     }
   });
 });

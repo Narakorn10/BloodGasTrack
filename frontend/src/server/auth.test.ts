@@ -5,7 +5,7 @@ import type { Db } from "./db";
 import { login } from "./actions/login";
 import { getSessionUser, SESSION_TTL_SECONDS } from "./auth";
 import { newServerDb } from "@/test/pglite-db";
-import { seedUser, seedWard, sha256 } from "@/test/seed";
+import { seedUser, seedUserWards, seedWard, sha256 } from "@/test/seed";
 
 let pg: PGlite;
 let db: Db;
@@ -116,7 +116,7 @@ describe("session: เก็บแค่ token_sha256 อายุ 8 ชั่�
     const uid = await seedUser(db, { username: "nurse1", password: "pw1", ward: wid, role: "ward" });
     const res = (await login(db, "nurse1", "pw1", opts)) as { sessionToken: string };
     const user = await getSessionUser(db, res.sessionToken);
-    expect(user).toEqual({ id: uid, username: "nurse1", fullName: "ชื่อ nurse1", role: "ward", ward: "WardA", company: "" });
+    expect(user).toEqual({ id: uid, username: "nurse1", fullName: "ชื่อ nurse1", role: "ward", ward: "WardA", wards: ["WardA"], company: "" });
 
     const s = (await db.query("SELECT token_sha256, extract(epoch from (expires_at - created_at)) AS ttl FROM sessions")).rows;
     expect(s).toHaveLength(1);
@@ -150,5 +150,43 @@ describe("session: เก็บแค่ token_sha256 อายุ 8 ชั่�
     const a = (await login(db, "nurse1", "pw1", opts)) as { sessionToken: string };
     const b = (await login(db, "nurse1", "pw1", opts)) as { sessionToken: string };
     expect(a.sessionToken).not.toBe(b.sessionToken);
+  });
+});
+
+describe("getSessionUser: wards = หอที่เข้าถึงได้ (งาน 2.4)", () => {
+  const tokenOf = async (username: string) => ((await login(db, username, "pw1", opts)) as { sessionToken: string }).sessionToken;
+  it("ward = หอของตัวเองหอเดียว / ไม่มีหอ = ว่าง", async () => {
+    const a = await seedWard(db, " WardA ");
+    await seedUser(db, { username: "nurse1", password: "pw1", ward: a });
+    await seedUser(db, { username: "nurse2", password: "pw1" });
+    expect((await getSessionUser(db, await tokenOf("nurse1")))?.wards).toEqual(["WardA"]);
+    expect((await getSessionUser(db, await tokenOf("nurse2")))?.wards).toEqual([]);
+  });
+  it("admin = ทุกหอในชีต Wards ตามลำดับสร้าง ไม่รวมหอ in_wards_sheet=false และหอที่ลบแล้ว", async () => {
+    await seedWard(db, "WardA");
+    await seedWard(db, "Hidden", false);
+    const gone = await seedWard(db, "Gone");
+    await seedWard(db, "WardB");
+    await db.query("UPDATE wards SET deleted_at = now() WHERE id = $1", [gone]);
+    await seedUser(db, { username: "admin1", password: "pw1", role: "admin" });
+    expect((await getSessionUser(db, await tokenOf("admin1")))?.wards).toEqual(["WardA", "WardB"]);
+  });
+  it("technician = หอใน user_wards เท่านั้น (ไม่ใช้ users.ward_id) ตามลำดับสร้างหอ", async () => {
+    const a = await seedWard(db, "WardA");
+    const b = await seedWard(db, "WardB");
+    await seedWard(db, "WardC");
+    const t = await seedUser(db, { username: "tech1", password: "pw1", role: "technician", ward: a });
+    await seedUserWards(db, t, [b]);
+    expect((await getSessionUser(db, await tokenOf("tech1")))?.wards).toEqual(["WardB"]);
+    await seedUserWards(db, t, [a]);
+    expect((await getSessionUser(db, await tokenOf("tech1")))?.wards).toEqual(["WardA", "WardB"]);
+  });
+  it("ผู้ใช้หลายคนไม่ปนกัน: ช่าง 2 คนผูกคนละหอ", async () => {
+    const a = await seedWard(db, "WardA");
+    const b = await seedWard(db, "WardB");
+    await seedUserWards(db, await seedUser(db, { username: "tech1", password: "pw1", role: "technician" }), [a]);
+    await seedUserWards(db, await seedUser(db, { username: "tech2", password: "pw1", role: "technician" }), [b]);
+    expect((await getSessionUser(db, await tokenOf("tech1")))?.wards).toEqual(["WardA"]);
+    expect((await getSessionUser(db, await tokenOf("tech2")))?.wards).toEqual(["WardB"]);
   });
 });

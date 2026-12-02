@@ -29,7 +29,7 @@ export async function getWardDataBatchForUser(q: Queryable, user: SessionUser, w
   const name = assertWardAccess(user, ward);
   const last = await readLastRecord(q, name);
   const logs = (await getLogsForUser(q, user, { ward: name, limit: 20 })) as { logs: unknown[] };
-  const wards = await getWardsForUser(q, user);
+  const wards = getWardsForUser(user);
   return { success: true, record: last.record, logs: logs.logs, wards: wards.wards };
 }
 

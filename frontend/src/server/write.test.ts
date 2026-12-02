@@ -8,7 +8,7 @@ import { saveServiceReportForUser } from "./actions/service";
 import { getLastRecordForUser } from "./actions/records";
 import { getLogsForUser } from "./actions/logs";
 import { newServerDb } from "@/test/pglite-db";
-import { seedStatus, seedUser, seedWard } from "@/test/seed";
+import { seedStatus, seedUser, seedUserWards, seedWard } from "@/test/seed";
 
 let pg: PGlite;
 let db: Db;
@@ -24,10 +24,11 @@ beforeEach(async () => {
   icu = await seedWard(db, "ICU");
   await seedWard(db, "WardB");
   nurseId = await seedUser(db, { username: "nurse1", ward: icu, fullName: "พยาบาลสมมติ" });
-  techId = await seedUser(db, { username: "tech1", role: "technician", ward: icu, fullName: "ช่างสมมติ", company: "บริษัทสมมติ" });
-  nurse = { id: nurseId, username: "nurse1", fullName: "พยาบาลสมมติ", role: "ward", ward: "ICU", company: "" };
-  tech = { id: techId, username: "tech1", fullName: "ช่างสมมติ", role: "technician", ward: "ICU", company: "บริษัทสมมติ" };
-  admin = { id: 999, username: "admin1", fullName: "ผู้ดูแลสมมติ", role: "admin", ward: "", company: "" };
+  techId = await seedUser(db, { username: "tech1", role: "technician", fullName: "ช่างสมมติ", company: "บริษัทสมมติ" });
+  await seedUserWards(db, techId, [icu]);
+  nurse = { id: nurseId, username: "nurse1", fullName: "พยาบาลสมมติ", role: "ward", ward: "ICU", wards: ["ICU"], company: "" };
+  tech = { id: techId, username: "tech1", fullName: "ช่างสมมติ", role: "technician", ward: "", wards: ["ICU"], company: "บริษัทสมมติ" };
+  admin = { id: 999, username: "admin1", fullName: "ผู้ดูแลสมมติ", role: "admin", ward: "", wards: ["ICU", "WardB"], company: "" };
 });
 afterEach(() => pg.close());
 
@@ -187,7 +188,7 @@ describe("saveServiceReport (Code.js:612)", () => {
     await expect(saveServiceReportForUser(db, tech, { ward: "ICU" })).rejects.toThrow("Service work is required");
     await expect(saveServiceReportForUser(db, tech, { ward: "WardB", serviceWork: "x" })).rejects.toThrow("Forbidden ward");
     const ghost = await seedUser(db, { username: "tech2", role: "technician" });
-    await expect(saveServiceReportForUser(db, { ...tech, id: ghost, ward: "หอผี" }, { ward: "หอผี", serviceWork: "x" })).rejects.toThrow("Forbidden ward");
+    await expect(saveServiceReportForUser(db, { ...tech, id: ghost, wards: ["หอผี"] }, { ward: "หอผี", serviceWork: "x" })).rejects.toThrow("Forbidden ward");
     expect(await count("audit_log")).toBe(0);
   });
 });
@@ -195,7 +196,8 @@ describe("saveServiceReport (Code.js:612)", () => {
 describe("ผ่าน /api/rpc (dispatch): รูปแบบ body เดียวกับ Apps Script ({action, data, sessionToken})", () => {
   it("ล็อกอิน -> saveRecord -> getLastRecord/getLogs เห็นข้อมูลที่เพิ่งบันทึก; technician -> saveServiceReport", async () => {
     await seedUser(db, { username: "nurse2", password: "pw-n2", ward: icu });
-    await seedUser(db, { username: "tech2", password: "pw-t2", role: "technician", ward: icu, company: "บ.ช่าง" });
+    const t2 = await seedUser(db, { username: "tech2", password: "pw-t2", role: "technician", company: "บ.ช่าง" });
+    await seedUserWards(db, t2, [icu]);
     const nt = ((await dispatch(db, { action: "login", username: "nurse2", password: "pw-n2" })) as { sessionToken: string }).sessionToken;
     const tt = ((await dispatch(db, { action: "login", username: "tech2", password: "pw-t2" })) as { sessionToken: string }).sessionToken;
     expect(await dispatch(db, { action: "saveRecord", data: { ward: "ICU", reagent: 77 }, sessionToken: nt })).toMatchObject({ success: true, message: "บันทึกสำเร็จ" });
@@ -205,5 +207,25 @@ describe("ผ่าน /api/rpc (dispatch): รูปแบบ body เดีย
     expect(await dispatch(db, { action: "getLogs", ward: "ICU", sessionToken: tt })).toMatchObject({ logs: [{ serviceVisit: true, actor: { username: "tech2" } }] });
     expect(await dispatch(db, { action: "saveRecord", sessionToken: nt })).toEqual({ success: false, message: "Ward is required" });
     expect(await dispatch(db, { action: "saveRecord", data: { ward: "ICU", reagent: 5 } })).toEqual({ success: false, message: "Unauthorized" });
+  });
+});
+
+describe("ช่างดูแลหลายหอ (งาน 2.4): saveServiceReport ผ่าน /api/rpc ด้วย session จริง", () => {
+  it("ผูก ICU + WardB: ส่งรายงานได้ทั้งสองหอ; WardC (มีอยู่แต่ไม่ได้ผูก) = Forbidden ward และไม่มี log เพิ่ม", async () => {
+    const wardC = await seedWard(db, "WardC");
+    expect(wardC).toBeGreaterThan(0);
+    const t = await seedUser(db, { username: "tech5", password: "pw-t5", role: "technician", company: "บ.ช่าง" });
+    const wardBId = Number((await db.query("SELECT id FROM wards WHERE name = 'WardB'")).rows[0].id);
+    await seedUserWards(db, t, [icu, wardBId]);
+    const token = ((await dispatch(db, { action: "login", username: "tech5", password: "pw-t5" })) as { sessionToken: string }).sessionToken;
+    expect(await dispatch(db, { action: "saveServiceReport", data: { ward: "ICU", serviceWork: "PM" }, sessionToken: token })).toMatchObject({ success: true });
+    expect(await dispatch(db, { action: "saveServiceReport", data: { ward: "wardb", serviceWork: "PM" }, sessionToken: token })).toMatchObject({ success: true });
+    expect(await dispatch(db, { action: "saveServiceReport", data: { ward: "WardC", serviceWork: "PM" }, sessionToken: token })).toEqual({ success: false, message: "Forbidden ward" });
+    expect(await count("audit_log")).toBe(2);
+  });
+  it("ช่างที่มีแต่ users.ward_id (ไม่มี user_wards) ส่งรายงานไม่ได้", async () => {
+    await seedUser(db, { username: "tech6", password: "pw-t6", role: "technician", ward: icu });
+    const token = ((await dispatch(db, { action: "login", username: "tech6", password: "pw-t6" })) as { sessionToken: string }).sessionToken;
+    expect(await dispatch(db, { action: "saveServiceReport", data: { ward: "ICU", serviceWork: "PM" }, sessionToken: token })).toEqual({ success: false, message: "Forbidden ward" });
   });
 });
