@@ -114,6 +114,8 @@ describe("ข้อผิดพลาดของ engine (แยกชนิด�
     ["failed to asynchronously prepare wasm: TypeError: Failed to fetch"],
     ["failed to asynchronously prepare wasm: RuntimeError: NetworkError when attempting to fetch resource."],
     ["Failed to execute 'importScripts' on 'WorkerGlobalScope': 404"],
+    ["failed to load wasm binary file at 'tesseract-core-simd-lstm.wasm'"],
+    ["Aborting(both async and sync fetching of the wasm failed) tesseract-core-simd-lstm.js"],
   ])("ไฟล์ .wasm/worker โหลดไม่ได้เพราะเน็ต/404 (%s) → worker_load_failed ไม่ใช่ 'ไม่รองรับ'", async (msg) => {
     const err = await createOcrEngine({ createWorker: (async () => { throw new Error(msg); }) as never }).catch((e: unknown) => e);
     expect((err as OcrEngineError).code).toBe("worker_load_failed");
@@ -191,21 +193,42 @@ describe("ข้อผิดพลาดของ engine (แยกชนิด�
     const preflight = vi.fn(async () => undefined);
     const { worker } = fakeWorker();
     await createOcrEngine({ createWorker: (async () => worker) as never, preflight });
-    expect(preflight).toHaveBeenCalledWith(["/ocr/worker.min.js", "/ocr/tesseract-core-simd-lstm.wasm", "/ocr/eng.traineddata.gz"]);
+    expect(preflight).toHaveBeenCalledWith(["/ocr/worker.min.js", "/ocr/tesseract-core-simd-lstm.wasm", "/ocr/eng.traineddata.gz"], undefined);
   });
 
-  it("browserPreflight: คำตอบไม่ ok (404) หรือเครือข่ายล้ม → โยน; ok ทั้งหมด → ผ่านและอ่านเนื้อให้ครบ (ให้แคชของเบราว์เซอร์เก็บ)", async () => {
+  it("browserPreflight: ใช้ HEAD (ไม่ดึงเนื้อไฟล์ 2.9 MB ซ้ำ); ไม่ ok (404) หรือเครือข่ายล้ม → โยน; ok ทั้งหมด → ผ่าน", async () => {
     const { browserPreflight } = await import("./engine");
-    const ok = (body: number) => ({ ok: true, arrayBuffer: vi.fn(async () => new ArrayBuffer(body)) });
-    const good = vi.fn(async () => ok(3));
+    const buf = vi.fn();
+    const good = vi.fn(async () => ({ ok: true, arrayBuffer: buf }));
     vi.stubGlobal("fetch", good);
     await expect(browserPreflight(["/a", "/b"])).resolves.toBeUndefined();
-    expect(good).toHaveBeenCalledWith("/a", { cache: "force-cache" });
-    vi.stubGlobal("fetch", vi.fn(async (u: string) => (u === "/b" ? { ok: false, status: 404 } : ok(1))));
+    expect(good).toHaveBeenCalledWith("/a", expect.objectContaining({ method: "HEAD" }));
+    expect(buf).not.toHaveBeenCalled();
+    vi.stubGlobal("fetch", vi.fn(async (u: string) => (u === "/b" ? { ok: false, status: 404 } : { ok: true })));
     await expect(browserPreflight(["/a", "/b"])).rejects.toThrow();
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
     await expect(browserPreflight(["/a"])).rejects.toThrow();
     vi.unstubAllGlobals();
+  });
+
+  it("browserPreflight รับ AbortSignal: ส่งต่อให้ fetch และหยุดเมื่อถูกยกเลิก", async () => {
+    const { browserPreflight } = await import("./engine");
+    const ac = new AbortController();
+    const f = vi.fn((_u: string, init: { signal?: AbortSignal }) => new Promise((_, rej) => init.signal?.addEventListener("abort", () => rej(new DOMException("a", "AbortError")))));
+    vi.stubGlobal("fetch", f);
+    const p = browserPreflight(["/a"], ac.signal);
+    ac.abort();
+    await expect(p).rejects.toThrow();
+    expect(f.mock.calls[0][1].signal).toBe(ac.signal);
+    vi.unstubAllGlobals();
+  });
+
+  it("createOcrEngine ส่ง signal ให้ preflight และยกเลิกแล้วไม่สร้าง worker", async () => {
+    const ac = new AbortController();
+    const create = vi.fn();
+    const preflight = vi.fn(async (_u: readonly string[], s?: AbortSignal) => { expect(s).toBe(ac.signal); ac.abort(); throw new Error("x"); });
+    await createOcrEngine({ createWorker: create as never, preflight, signal: ac.signal }).catch(() => undefined);
+    expect(create).not.toHaveBeenCalled();
   });
 
   it("recognize ล้ม → recognize_failed (ไม่เอาข้อความเดิมที่อาจมีค่าที่อ่านมาใส่) และ worker ยังถูก terminate ได้", async () => {

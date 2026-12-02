@@ -60,7 +60,7 @@ export function RecordForm({ ward, last, initialDraft = null, ocrDeps }: RecordF
   const [saveError, setSaveError] = useState("");
   // ผลอ่านดิบจากรูป + ภาพครอปแถบสถานะ: อยู่ใน memory เท่านั้น (ไม่ลง storage) หายเมื่อทิ้งร่าง/บันทึก/ออกจากหน้า
   const [ocr, setOcr] = useState<OcrCaptureResult | null>(null);
-  const [skipped, setSkipped] = useState<Array<{ key: ReadingKey; typed: string; read: string }>>([]);
+  const [skipped, setSkipped] = useState<Array<{ key: ReadingKey; typed: string; read: string; unsure: boolean }>>([]);
 
   const errors = validateDraft(draft);
   const ocrReadings = (d: RecordDraft, result: OcrCaptureResult) =>
@@ -89,7 +89,7 @@ export function RecordForm({ ward, last, initialDraft = null, ocrDeps }: RecordF
     setSkipped(
       READING_KEYS.flatMap((k) => {
         const r = readings[k], typed = String(draft[k].value ?? "").trim();
-        return r && draft[k].source === "manual" && typed !== "" ? [{ key: k, typed, read: r.value === null ? "" : String(r.value) }] : [];
+        return r && draft[k].source === "manual" && typed !== "" ? [{ key: k, typed, read: r.value === null ? "" : String(r.value), unsure: !r.confident }] : [];
       }),
     );
     setOcr(result);
@@ -166,7 +166,7 @@ export function RecordForm({ ward, last, initialDraft = null, ocrDeps }: RecordF
           {skipped.map((k) => (
             <span key={k.key} className="mt-1 block text-sm">
               {READING_LABEL[k.key]}: พิมพ์ {k.typed}
-              {k.read ? `, รูปอ่านได้ ${prettyValue(k.read)}` : ", รูปอ่านไม่ได้"}
+              {k.read ? `, รูปอ่านได้ ${prettyValue(k.read)}${k.unsure ? " (ไม่มั่นใจ)" : ""}` : ", รูปอ่านไม่ได้"}
             </span>
           ))}
         </p>

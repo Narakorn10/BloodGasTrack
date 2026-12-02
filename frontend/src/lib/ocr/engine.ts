@@ -49,7 +49,8 @@ function browserSupportsWasmSimd(): boolean {
  * อย่างอื่น (เช่น "both async and sync fetching of the wasm failed", Failed to fetch, 404) = โหลดไฟล์ไม่สำเร็จ ลองใหม่ได้
  * (ข้อความที่มีคำว่า wasm อย่างเดียวไม่พอ — core โยนข้อความแบบนั้นตอนเน็ตหลุดด้วย)
  */
-const UNSUPPORTED_SIGNS = /compileerror|linkerror|simd|invalid (value|opcode|type)|validation|magic (word|number)/i;
+// "simd" เปล่า ๆ ไม่นับ: เป็นชื่อไฟล์ tesseract-core-simd-lstm.wasm ที่โผล่ในข้อความโหลดไฟล์ไม่ได้ ต้องมาคู่คำที่บอกว่าชุดคำสั่ง/ฟีเจอร์ไม่รองรับ
+const UNSUPPORTED_SIGNS = /compileerror|linkerror|simd[^\n]*(v128|unsupported|not (enabled|supported)|feature|validation)|(v128|unsupported|feature)[^\n]*simd|invalid (value|opcode|type)|validation|magic (word|number)/i;
 function classifyLoadError(e: unknown): OcrErrorCode {
   if (typeof WebAssembly === "undefined") return "wasm_unsupported";
   const name = e instanceof Error ? e.name : "";
@@ -88,20 +89,24 @@ export function encodeBmp(img: PixelImage): Uint8Array {
   return out;
 }
 
-/** ดึงไฟล์ที่ engine ต้องใช้ล่วงหน้า (ได้ผลทันทีเมื่อ 404/เน็ตหลุด และอุ่นแคชของเบราว์เซอร์ให้ worker) — ล้ม = โยน error */
-export async function browserPreflight(urls: readonly string[]): Promise<void> {
+/**
+ * ตรวจว่าไฟล์ที่ engine ต้องใช้ยังอยู่ (HEAD: ไม่ดึงเนื้อไฟล์ จึงไม่โหลด ~5 MB ซ้ำบนเบราว์เซอร์ที่แคชไม่ได้) — ได้ผลทันทีเมื่อ 404/เน็ตหลุด
+ * ล้ม/ยกเลิกด้วย signal = โยน error
+ */
+export async function browserPreflight(urls: readonly string[], signal?: AbortSignal): Promise<void> {
   await Promise.all(
     urls.map(async (u) => {
-      const r = await fetch(u, { cache: "force-cache" });
+      const r = await fetch(u, { method: "HEAD", cache: "no-cache", signal });
       if (!r.ok) throw new Error("preflight_failed");
-      await r.arrayBuffer(); // อ่านให้ครบ เพื่อให้ถูกเก็บลงแคช (ไม่เก็บข้อมูลไว้ต่อ)
     }),
   );
 }
 
 export interface OcrEngineOptions {
   /** ตรวจไฟล์ก่อนสร้าง worker; ค่าเริ่มต้น: browserPreflight เมื่อใช้ในเบราว์เซอร์จริง (ไม่ใช้เมื่อใส่ createWorker/nodeLangDir) */
-  preflight?: (urls: readonly string[]) => Promise<void>;
+  preflight?: (urls: readonly string[], signal?: AbortSignal) => Promise<void>;
+  /** ยกเลิก/หมดเวลา: หยุด preflight (ไม่สร้าง worker ต่อ) */
+  signal?: AbortSignal;
   createWorker?: CreateWorker;
   /** ใช้ใน Node เท่านั้น (ocr-eval/test:ocr): โฟลเดอร์ไฟล์ภาษาในดิสก์ — Node ใช้ worker/core จาก node_modules เอง */
   nodeLangDir?: string;
@@ -112,11 +117,12 @@ export async function createOcrEngine(opts: OcrEngineOptions = {}): Promise<OcrE
   const preflight = opts.preflight ?? (opts.createWorker || opts.nodeLangDir ? undefined : browserPreflight);
   if (preflight) {
     try {
-      await preflight([OCR_ASSET_PATHS.worker, OCR_ASSET_PATHS.core.replace(/\.js$/, ".wasm"), `${OCR_ASSET_PATHS.lang}/eng.traineddata.gz`]);
+      await preflight([OCR_ASSET_PATHS.worker, OCR_ASSET_PATHS.core.replace(/\.js$/, ".wasm"), `${OCR_ASSET_PATHS.lang}/eng.traineddata.gz`], opts.signal);
     } catch {
       throw new OcrEngineError("worker_load_failed"); // ไม่เอาข้อความเดิมมา
     }
   }
+  if (opts.signal?.aborted) throw new OcrEngineError("worker_load_failed");
   const create = opts.createWorker ?? ((await import("tesseract.js")).createWorker as unknown as CreateWorker);
   // errorHandler ของ Tesseract: ข้อผิดพลาดตอนโหลด core/.wasm/ภาษา มาทางนี้แล้ว promise ของ createWorker "ค้าง" ไม่ reject
   // (เช่น .wasm ได้ 404) → ใช้มันตัดสินทันทีโดยแปลงเป็นรหัสชนิด ไม่เก็บ/ส่งต่อข้อความดิบ (อาจมีพาธ/ค่าที่อ่านได้) และไม่ log

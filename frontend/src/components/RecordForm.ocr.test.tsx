@@ -119,6 +119,18 @@ describe("RecordForm + ถ่ายรูปหน้าจอ", () => {
     expect(screen.getByText(/Reagent \(%\).*พิมพ์ 77.*รูปอ่านได้ 78/)).toBeTruthy();
   });
 
+  it("ค่าที่รูปอ่านได้แต่ไม่มั่นใจ (ความมั่นใจต่ำ) ที่แสดงเทียบกับค่าที่พิมพ์ ต้องติดป้าย (ไม่มั่นใจ); ค่ามั่นใจไม่ติด", async () => {
+    const { read, u } = open([cell("washPct", "81"), cell("reagentPct", "78", 40), cell("qcPct", "40"), cell("washDate", "15.12"), cell("reagentDate", "20.12"), cell("qcDate", "02.01")]);
+    await u.clear(pct("Reagent เหลือ (%)"));
+    await u.type(pct("Reagent เหลือ (%)"), "77");
+    await u.clear(pct("QC เหลือ (%)"));
+    await u.type(pct("QC เหลือ (%)"), "41");
+    await read();
+    expect(screen.getByText(/Reagent \(%\).*พิมพ์ 77.*รูปอ่านได้ 78 \(ไม่มั่นใจ\)/)).toBeTruthy();
+    const qc = screen.getByText(/QC \(%\).*พิมพ์ 41.*รูปอ่านได้ 40/);
+    expect(qc.textContent).not.toMatch(/ไม่มั่นใจ\)/);
+  });
+
   it("ผู้ใช้แก้ค่าที่อ่านจากรูป → กลายเป็น manual", async () => {
     const { read, u } = open(SAME);
     await read();

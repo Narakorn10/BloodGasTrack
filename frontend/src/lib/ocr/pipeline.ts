@@ -25,7 +25,7 @@ export type OcrFailure = "unsupported" | "load_failed" | "bad_corners" | "timeou
 export type OcrOutcome = { ok: true; cells: CellRead[]; evidence: PixelImage } | { ok: false; failure: OcrFailure };
 
 export interface RunOcrOptions {
-  createEngine?: () => Promise<OcrEngine>;
+  createEngine?: (signal?: AbortSignal) => Promise<OcrEngine>;
   timeoutMs?: number;
   loadTimeoutMs?: number;
   /** ยกเลิกแล้ว dispose engine ทันที (ไม่รอ OCR ที่ค้างอยู่) */
@@ -45,7 +45,7 @@ const fail = (failure: OcrFailure): OcrOutcome => ({ ok: false, failure });
  * ไม่โยน error และไม่ใส่ข้อความ/ค่าที่อ่านได้ในผลลัพธ์ล้มเหลว — ผู้เรียกแสดงข้อความไทยตาม failure
  */
 export async function runOcr(img: PixelImage, corners: Quad, opts: RunOcrOptions = {}): Promise<OcrOutcome> {
-  const { createEngine = () => createOcrEngine(), timeoutMs = OCR_TIMEOUT_MS, loadTimeoutMs = OCR_LOAD_TIMEOUT_MS, signal } = opts;
+  const { createEngine = (s?: AbortSignal) => createOcrEngine({ signal: s }), timeoutMs = OCR_TIMEOUT_MS, loadTimeoutMs = OCR_LOAD_TIMEOUT_MS, signal } = opts;
   if (signal?.aborted) return fail("aborted");
 
   let warped: PixelImage;
@@ -71,7 +71,7 @@ export async function runOcr(img: PixelImage, corners: Quad, opts: RunOcrOptions
   let engine: OcrEngine | null = null;
   let late = false; // หยุดก่อน engine พร้อม: engine ที่เสร็จทีหลังต้องถูกปิด
   try {
-    const creating = createEngine();
+    const creating = createEngine(signal);
     creating.then((e) => { if (late) void e.dispose().catch(() => undefined); }, () => undefined);
     const loadStop = stopper("load_timeout", loadTimeoutMs);
     loadStop.catch(() => undefined);
