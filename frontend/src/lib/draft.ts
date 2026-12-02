@@ -1,0 +1,286 @@
+// ร่างข้อมูลที่ผู้ใช้กำลังกรอก แยกจากหน้าจอ: ระยะ 2 ให้ OCR เติมค่าลงร่างเดียวกัน (applyReadings)
+// แล้วผ่านหน้ายืนยันเดียวกัน; ทุกช่องบอกที่มาของค่า (manual / previous / ocr)
+import type { BloodGasRecord } from "./types";
+import { DRAFT_PREFIX, getSession } from "./session";
+
+export type FieldSource = "manual" | "previous" | "ocr";
+
+/** value ว่างได้สองแบบ: null (ยังไม่มีค่า) หรือ "" (ผู้ใช้ลบ) — ทั้งคู่แปลว่า "ใช้ค่าเดิมของเซิร์ฟเวอร์" */
+export interface DraftField<T> {
+  value: T | null;
+  source: FieldSource;
+  needsReview: boolean;
+}
+
+/** ช่อง % เก็บข้อความที่พิมพ์ไว้ตามจริง (เช่น "85%") จนกว่าจะส่ง */
+export type PercentField = DraftField<number | string>;
+export type TextField = DraftField<string>;
+
+export const READING_KEYS = ["reagent", "reagentExpiry", "reagentLot", "wash", "washExpiry", "washLot", "qc", "qcExpiry", "qcLot"] as const;
+export type ReadingKey = (typeof READING_KEYS)[number];
+export const PERCENT_KEYS = ["reagent", "wash", "qc"] as const;
+type PercentKey = (typeof PERCENT_KEYS)[number];
+const isPercentKey = (k: ReadingKey): k is PercentKey => (PERCENT_KEYS as readonly string[]).includes(k);
+
+export type Waste = "ทิ้ง Waste" | "ไม่ได้ทิ้ง Waste";
+export const DEFAULT_WASTE: Waste = "ไม่ได้ทิ้ง Waste";
+
+export interface RecordDraft {
+  ward: string;
+  reagent: PercentField; reagentExpiry: TextField; reagentLot: TextField; reagentPackChanged: boolean;
+  wash: PercentField; washExpiry: TextField; washLot: TextField; washPackChanged: boolean;
+  qc: PercentField; qcExpiry: TextField; qcLot: TextField; qcPackChanged: boolean;
+  deprotein: boolean;
+  condition: boolean;
+  waste: Waste;
+  comment: string;
+  requestId: string;
+}
+
+const field = <T,>(value: T | null, source: FieldSource): DraftField<T> => ({ value, source, needsReview: false });
+const isEmpty = (v: unknown) => v === null || v === undefined || (typeof v === "string" && v.trim() === "");
+
+export function draftFromLastRecord(ward: string, last: BloodGasRecord | null): RecordDraft {
+  const src: FieldSource = last ? "previous" : "manual";
+  const pct = (v: number | null | undefined): PercentField => field(last && typeof v === "number" ? v : null, src);
+  const txt = (v: string | undefined): TextField => field(last && v ? v : null, src);
+  return {
+    ward,
+    reagent: pct(last?.reagent), reagentExpiry: txt(last?.reagentExpiry), reagentLot: txt(last?.reagentLot), reagentPackChanged: false,
+    wash: pct(last?.wash), washExpiry: txt(last?.washExpiry), washLot: txt(last?.washLot), washPackChanged: false,
+    qc: pct(last?.qc), qcExpiry: txt(last?.qcExpiry), qcLot: txt(last?.qcLot), qcPackChanged: false,
+    deprotein: false,
+    condition: false,
+    waste: DEFAULT_WASTE,
+    comment: "",
+    requestId: crypto.randomUUID(),
+  };
+}
+
+function withField(d: RecordDraft, key: ReadingKey, value: string | number, source: FieldSource): RecordDraft {
+  return { ...d, [key]: { value, source, needsReview: source === "ocr" } };
+}
+
+/** ระยะ 2: เติมค่าที่อ่านได้ลงร่าง; ช่องที่ไม่ได้ค่า (null/undefined/ว่าง) คงเดิม; ocr → needsReview เฉพาะช่องที่ได้ค่า */
+export function applyReadings(d: RecordDraft, readings: Partial<Record<ReadingKey, unknown>>, source: FieldSource): RecordDraft {
+  let next = d;
+  for (const key of READING_KEYS) {
+    const v = readings[key];
+    if (isEmpty(v)) continue;
+    next = withField(next, key, typeof v === "number" ? v : String(v), source);
+  }
+  return next;
+}
+
+/** ผู้ใช้พิมพ์เอง: source เป็น manual และถือว่าคนตรวจแล้ว (needsReview:false) */
+export function setDraftField(d: RecordDraft, key: ReadingKey, value: string | number): RecordDraft {
+  return withField(d, key, value, "manual");
+}
+
+// ---------- ตรวจค่า ----------
+
+export type ParsedPercent = { ok: true; value: number } | { ok: false; error: string };
+
+const PERCENT_FORMAT = "กรุณาใส่ตัวเลข เช่น 85";
+const PERCENT_RANGE = "ต้องอยู่ระหว่าง 0–100";
+// เซิร์ฟเวอร์ (parseAnyNum) ถือค่า 0 < n ≤ 1 เป็นสัดส่วนแล้วคูณ 100 จึงส่ง 1 หรือ 0.5 ไปตรง ๆ ไม่ได้
+const PERCENT_FRACTION = "ค่า 0–1 ระบบจะอ่านเป็นสัดส่วน กรุณาพิมพ์ 0 หรือค่าตั้งแต่ 2 ขึ้นไป";
+
+/** "85%" → 85, "85,5" → 85.5; ไม่ตัดสินเรื่องช่วง 0<n≤1 (ดู validateDraft) */
+export function parsePercent(raw: number | string): ParsedPercent {
+  const text = typeof raw === "number" ? String(raw) : raw.trim().replace(/\s*%$/, "").replace(",", ".");
+  if (!/^-?\d+(\.\d+)?$/.test(text)) return { ok: false, error: PERCENT_FORMAT };
+  const n = Number(text);
+  if (!(n >= 0 && n <= 100)) return { ok: false, error: PERCENT_RANGE };
+  return { ok: true, value: n };
+}
+
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+function isRealDate(s: string): boolean {
+  const m = DATE.exec(s);
+  if (!m) return false;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+}
+
+export const MAX_LOT_LENGTH = 100;
+
+/** ข้อผิดเป็นภาษาไทยต่อช่อง (ช่องว่าง = ไม่ผิด เพราะแปลว่าใช้ค่าเดิม); มีข้อผิด = ห้ามส่ง */
+export function validateDraft(d: RecordDraft): Partial<Record<ReadingKey, string>> {
+  const errors: Partial<Record<ReadingKey, string>> = {};
+  for (const key of READING_KEYS) {
+    const v = d[key].value;
+    if (isEmpty(v)) continue;
+    if (isPercentKey(key)) {
+      const p = parsePercent(v as number | string);
+      if (!p.ok) errors[key] = p.error;
+      else if (p.value > 0 && p.value <= 1) errors[key] = PERCENT_FRACTION;
+    } else if (key.endsWith("Expiry")) {
+      if (!isRealDate(String(v).trim())) errors[key] = "วันที่ไม่ถูกต้อง";
+    } else if (String(v).trim().length > MAX_LOT_LENGTH) {
+      errors[key] = `ยาวเกินไป (ไม่เกิน ${MAX_LOT_LENGTH} ตัวอักษร)`;
+    }
+  }
+  return errors;
+}
+
+/** วันที่ตามเวลาไทย (yyyy-mm-dd) */
+export function bangkokDay(now: Date): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
+/** คำเตือนที่ไม่บล็อกการบันทึก (วันหมดอายุที่ผ่านไปแล้ว) */
+export function warnDraft(d: RecordDraft, now: Date = new Date()): Partial<Record<ReadingKey, string>> {
+  const today = bangkokDay(now);
+  const warnings: Partial<Record<ReadingKey, string>> = {};
+  for (const key of ["reagentExpiry", "washExpiry", "qcExpiry"] as const) {
+    const v = String(d[key].value ?? "").trim();
+    if (isRealDate(v) && v < today) warnings[key] = "หมดอายุไปแล้ว";
+  }
+  return warnings;
+}
+
+// ---------- ส่งขึ้นเซิร์ฟเวอร์ ----------
+
+/** รูปแบบที่ saveRecord รับ; ช่องว่างส่งเป็น "" ให้เซิร์ฟเวอร์ใช้ค่าเดิม; เรียกหลัง validateDraft ผ่านเท่านั้น */
+export function draftToSavePayload(d: RecordDraft): Record<string, unknown> {
+  const pct = (f: PercentField): number | "" => {
+    if (isEmpty(f.value)) return "";
+    const p = parsePercent(f.value as number | string);
+    return p.ok ? p.value : "";
+  };
+  const txt = (f: TextField) => (isEmpty(f.value) ? "" : String(f.value).trim());
+  return {
+    ward: d.ward,
+    reagent: pct(d.reagent), reagentExpiry: txt(d.reagentExpiry), reagentLot: txt(d.reagentLot), reagentPackChanged: d.reagentPackChanged,
+    wash: pct(d.wash), washExpiry: txt(d.washExpiry), washLot: txt(d.washLot), washPackChanged: d.washPackChanged,
+    qc: pct(d.qc), qcExpiry: txt(d.qcExpiry), qcLot: txt(d.qcLot), qcPackChanged: d.qcPackChanged,
+    deprotein: d.deprotein,
+    condition: d.condition,
+    waste: d.waste,
+    comment: d.comment.trim(),
+    requestId: d.requestId,
+  };
+}
+
+// ---------- หน้ายืนยัน: อะไรเปลี่ยนจากค่าล่าสุด ----------
+
+export type ChangeKey = ReadingKey | "reagentPackChanged" | "washPackChanged" | "qcPackChanged" | "deprotein" | "condition" | "waste" | "comment";
+export interface DraftChange {
+  key: ChangeKey;
+  label: string;
+  before: string;
+  after: string;
+  needsReview: boolean;
+}
+
+const LABEL: Record<ReadingKey, string> = {
+  reagent: "Reagent (%)", reagentExpiry: "Reagent วันหมดอายุ", reagentLot: "Reagent Lot",
+  wash: "Wash (%)", washExpiry: "Wash วันหมดอายุ", washLot: "Wash Lot",
+  qc: "QC (%)", qcExpiry: "QC วันหมดอายุ", qcLot: "QC Lot",
+};
+const FLAG_LABEL = {
+  reagentPackChanged: "เปลี่ยนแพ็ก Reagent", washPackChanged: "เปลี่ยนแพ็ก Wash", qcPackChanged: "เปลี่ยนแพ็ก QC",
+  deprotein: "Deprotein", condition: "Conditioning",
+} as const;
+const NONE = "—";
+const YES = "ใช่";
+const NO = "ไม่";
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** ค่าที่จะถูกบันทึกจริงของช่องนั้น: ช่องว่าง = ค่าเดิม (ตรงกับกฎของเซิร์ฟเวอร์) */
+function effective(d: RecordDraft, last: BloodGasRecord | null, key: ReadingKey): string {
+  const v = d[key].value;
+  if (isEmpty(v)) {
+    const old = last?.[key];
+    return old === null || old === undefined || old === "" ? "" : String(old);
+  }
+  if (isPercentKey(key)) {
+    const p = parsePercent(v as number | string);
+    return String(p.ok ? round2(p.value) : String(v).trim());
+  }
+  return String(v).trim();
+}
+
+export function diffDraft(d: RecordDraft, last: BloodGasRecord | null): DraftChange[] {
+  const changes: DraftChange[] = [];
+  for (const key of READING_KEYS) {
+    const before = last?.[key] === null || last?.[key] === undefined ? "" : String(last[key]);
+    const after = effective(d, last, key);
+    if (before !== after) changes.push({ key, label: LABEL[key], before: before || NONE, after: after || NONE, needsReview: d[key].needsReview });
+  }
+  for (const key of ["reagentPackChanged", "washPackChanged", "qcPackChanged"] as const) {
+    if (d[key]) changes.push({ key, label: FLAG_LABEL[key], before: NONE, after: "เปลี่ยนแล้ว", needsReview: false });
+  }
+  for (const key of ["deprotein", "condition"] as const) {
+    if (d[key] !== !!last?.[key]) changes.push({ key, label: FLAG_LABEL[key], before: last?.[key] ? YES : NO, after: d[key] ? YES : NO, needsReview: false });
+  }
+  const oldWaste = last?.waste || DEFAULT_WASTE;
+  if (d.waste !== oldWaste) changes.push({ key: "waste", label: "Waste", before: oldWaste, after: d.waste, needsReview: false });
+  const comment = d.comment.trim();
+  const oldComment = (last?.comment ?? "").trim();
+  if (comment !== oldComment) changes.push({ key: "comment", label: "หมายเหตุ", before: oldComment || NONE, after: comment || NONE, needsReview: false });
+  return changes;
+}
+
+// ---------- เก็บร่างในเครื่อง ----------
+
+export const DRAFT_TTL_MS = 12 * 60 * 60 * 1000;
+
+const draftKey = (username: string, ward: string) => `${DRAFT_PREFIX}${username}:${ward}`;
+
+function isDraftField(v: unknown): boolean {
+  if (typeof v !== "object" || v === null) return false;
+  const f = v as Record<string, unknown>;
+  return ["manual", "previous", "ocr"].includes(String(f.source)) && typeof f.needsReview === "boolean" && "value" in f;
+}
+
+function isRecordDraft(v: unknown, ward: string): v is RecordDraft {
+  if (typeof v !== "object" || v === null) return false;
+  const d = v as Record<string, unknown>;
+  return (
+    d.ward === ward && typeof d.requestId === "string" && typeof d.comment === "string" &&
+    (d.waste === "ทิ้ง Waste" || d.waste === DEFAULT_WASTE) &&
+    READING_KEYS.every((k) => isDraftField(d[k])) &&
+    ["reagentPackChanged", "washPackChanged", "qcPackChanged", "deprotein", "condition"].every((k) => typeof d[k] === "boolean")
+  );
+}
+
+/** เก็บร่างของผู้ใช้ที่ล็อกอินอยู่ (ไม่มีผู้ใช้ = ไม่เก็บ); ไม่มีรหัสผ่านอยู่ในร่าง */
+export function saveDraftLocally(d: RecordDraft): void {
+  const s = getSession();
+  if (!s) return;
+  try {
+    localStorage.setItem(draftKey(s.user.username, d.ward), JSON.stringify({ savedAt: Date.now(), draft: d }));
+  } catch {
+    // storage เต็มหรือถูกบล็อก: ร่างไม่ถูกเก็บ แต่การกรอกต้องไม่พัง
+  }
+}
+
+export function loadDraftLocally(ward: string): RecordDraft | null {
+  const s = getSession();
+  if (!s) return null;
+  const key = draftKey(s.user.username, ward);
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const stored = JSON.parse(raw) as { savedAt?: unknown; draft?: unknown };
+    if (typeof stored.savedAt !== "number" || Date.now() - stored.savedAt >= DRAFT_TTL_MS) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    return isRecordDraft(stored.draft, ward) ? stored.draft : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearDraftLocally(ward: string): void {
+  const s = getSession();
+  if (!s) return;
+  try {
+    localStorage.removeItem(draftKey(s.user.username, ward));
+  } catch {
+    // ไม่มีอะไรให้ลบ
+  }
+}
