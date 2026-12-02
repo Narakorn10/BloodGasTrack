@@ -53,7 +53,8 @@ export function ChangePasswordForm({ username, onChanged }: Props) {
     setBusy(true);
     const res = await api.post("changePassword", { currentPassword: current, newPassword: next, requestId: requestId.get("change-password") });
     if (!res.success) {
-      setError(thaiError(res.message));
+      // หน้านี้ "Invalid credentials" แปลว่ารหัสปัจจุบันผิดเท่านั้น (หน้า login ใช้ข้อความเดิมจาก thaiError)
+      setError(res.message === "Invalid credentials" ? "รหัสผ่านปัจจุบันไม่ถูกต้อง" : thaiError(res.message));
       setBusy(false);
       return;
     }

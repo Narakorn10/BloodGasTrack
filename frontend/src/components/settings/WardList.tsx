@@ -18,9 +18,8 @@ function WardCard({ w, children }: { w: AdminWard; children: React.ReactNode }) 
     <li className="flex flex-col gap-3 rounded-card border border-border bg-card p-4" aria-label={w.name}>
       <div className="flex flex-col gap-1">
         <p className="font-semibold">{w.name}</p>
-        <p>
-          ผู้ใช้หอ {w.wardUserCount} คน · ช่าง {w.technicianCount} คน
-        </p>
+        <p>ผู้ใช้หอ {w.wardUserCount} คน</p>
+        <p>ช่าง {w.technicianCount} คน</p>
         <p className="text-sm text-muted-foreground">{w.lastRecordAt ? `บันทึกล่าสุด ${formatDateTime(w.lastRecordAt)}` : "ยังไม่มีบันทึก"}</p>
       </div>
       <div className="flex flex-wrap gap-2">

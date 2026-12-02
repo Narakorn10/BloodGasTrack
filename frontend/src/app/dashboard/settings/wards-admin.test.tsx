@@ -49,7 +49,8 @@ describe("จัดการหอ", () => {
     server();
     renderPage();
     const a = await screen.findByRole("listitem", { name: "หอทดสอบ A" });
-    expect(within(a).getByText("ผู้ใช้หอ 3 คน · ช่าง 2 คน")).toBeTruthy();
+    expect(within(a).getByText("ผู้ใช้หอ 3 คน")).toBeTruthy();
+    expect(within(a).getByText("ช่าง 2 คน")).toBeTruthy();
     expect(within(a).getByText(/บันทึกล่าสุด 30 พ\.ย\. 2569 10:00/)).toBeTruthy();
     expect(within(screen.getByRole("listitem", { name: "หอทดสอบ B" })).getByText("ยังไม่มีบันทึก")).toBeTruthy();
   });

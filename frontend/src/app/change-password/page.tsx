@@ -56,9 +56,11 @@ export default function ChangePasswordPage() {
           <p className="text-muted-foreground">{user?.fullName || user?.username}</p>
         </div>
       </div>
-      <p className="rounded-control border border-border bg-primary-soft px-3.5 py-2.5">
-        คุณเข้าสู่ระบบด้วยรหัสชั่วคราว ต้องตั้งรหัสผ่านของตัวเองก่อนใช้งาน · ช่อง “รหัสผ่านปัจจุบัน” ให้ใส่รหัสชั่วคราวที่ได้รับ · {passwordRuleText()}
-      </p>
+      <ul className="flex list-disc flex-col gap-1.5 rounded-control border border-border bg-primary-soft py-2.5 pl-8 pr-3.5">
+        <li>คุณเข้าสู่ระบบด้วยรหัสชั่วคราว ต้องตั้งรหัสผ่านของตัวเองก่อนใช้งาน</li>
+        <li>ช่อง “รหัสผ่านปัจจุบัน” ให้ใส่รหัสชั่วคราวที่ได้รับ</li>
+        <li>{passwordRuleText()}</li>
+      </ul>
       <div className="rounded-card border border-border bg-card p-5">
         <ChangePasswordForm username={user?.username ?? ""} onChanged={onChanged} />
       </div>

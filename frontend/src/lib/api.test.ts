@@ -45,11 +45,25 @@ describe("api.post", () => {
     }
   });
 
-  it("ไม่ส่ง password/username ออกไปเลย ยกเว้น action login (แม้ผู้เรียกใส่มาใน payload)", async () => {
+  it("ไม่ส่ง password ออกไปเลย ยกเว้น action login (แม้ผู้เรียกใส่มาใน payload)", async () => {
     const { api } = await load();
-    await api.post("getLogs", { ward: "หอทดสอบ A", username: "x", password: "y" });
+    await api.post("getLogs", { ward: "หอทดสอบ A", password: "y" });
     expect(body()).not.toHaveProperty("password");
-    expect(body()).not.toHaveProperty("username");
+  });
+
+  it("adminCreateUser ส่ง username ไปใน body จริง (และไม่มี password)", async () => {
+    const { api } = await load();
+    await api.post("adminCreateUser", { username: "user-test-2", fullName: "ผู้ใช้ทดสอบ 2", role: "ward", wards: ["หอทดสอบ A"], requestId: "r1" });
+    expect(body()).toEqual({
+      action: "adminCreateUser",
+      sessionToken: "tok-saved",
+      username: "user-test-2",
+      fullName: "ผู้ใช้ทดสอบ 2",
+      role: "ward",
+      wards: ["หอทดสอบ A"],
+      requestId: "r1",
+    });
+    expect(body()).not.toHaveProperty("password");
   });
 
   it("login ส่ง username + password และไม่ส่ง sessionToken", async () => {

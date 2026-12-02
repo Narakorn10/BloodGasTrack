@@ -118,3 +118,14 @@ describe("หน้าบังคับเปลี่ยนรหัส", () =
     expect(replace).not.toHaveBeenCalled();
   });
 });
+
+describe("หน้าบังคับเปลี่ยนรหัส: ข้อความอ่านง่ายบนจอแคบ", () => {
+  it("กล่องอธิบายแยกเป็นรายการ ไม่ต่อด้วย ·", async () => {
+    forced();
+    post.mockResolvedValue({ success: true });
+    render(<ChangePasswordPage />);
+    const box = (await screen.findByText(/ต้องตั้งรหัสผ่านของตัวเองก่อนใช้งาน/)).closest("div,section,ul") as HTMLElement;
+    expect(box.textContent).not.toContain("·");
+    expect(box.querySelectorAll("li").length).toBeGreaterThanOrEqual(3);
+  });
+});

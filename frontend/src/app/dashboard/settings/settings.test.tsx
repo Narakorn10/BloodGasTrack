@@ -132,7 +132,7 @@ describe("บัญชีของฉัน", () => {
   });
 
   it.each([
-    ["Invalid credentials", "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง"],
+    ["Invalid credentials", "รหัสผ่านปัจจุบันไม่ถูกต้อง"],
     ["Too many login attempts, please try again later", "ลองใหม่อีกครั้งใน 15 นาที"],
     ["Temporary password expired", "หมดอายุ"],
     ["Password must be at least 4 characters", "4–128"],

@@ -51,7 +51,7 @@ export function TempPasswordSheet({ fullName, username, password, kind, onClose 
             <>
               <div className="rounded-control border border-border bg-muted p-4 text-center">
                 <p className="text-sm text-muted-foreground">รหัสชั่วคราว</p>
-                <p aria-label="รหัสชั่วคราว" className="select-all break-all font-mono text-3xl font-semibold tracking-wider">
+                <p aria-label="รหัสชั่วคราว" className="select-all font-mono text-3xl font-semibold tracking-wider [font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation_Mono',monospace] [overflow-wrap:anywhere]">
                   {groupPassword(password)}
                 </p>
               </div>

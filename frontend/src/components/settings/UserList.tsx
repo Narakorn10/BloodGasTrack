@@ -72,9 +72,8 @@ export function UserList({ users, selfUsername, onEdit, onReset, onToggleActive 
               <div className="flex flex-col gap-1">
                 <p className="font-semibold">{u.fullName}{self && <span className="ml-2 text-sm font-normal text-muted-foreground">(คุณ)</span>}</p>
                 <p className="break-all text-sm text-muted-foreground">{u.username}</p>
-                <p>
-                  {roleLabel(u.role)} · {placement}
-                </p>
+                <p>{roleLabel(u.role)}</p>
+                <p className="text-muted-foreground">{placement}</p>
                 {u.lastLoginAt && <p className="text-sm text-muted-foreground">เข้าระบบล่าสุด {formatDateTime(u.lastLoginAt)}</p>}
               </div>
               <div className="flex flex-wrap gap-2">

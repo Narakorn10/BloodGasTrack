@@ -39,11 +39,11 @@ function onUnauthorized() {
 
 export const api = {
   async post(action: string, payload: ApiPayload = {}): Promise<ApiResponse> {
-    // รหัสผ่านและชื่อผู้ใช้ส่งเฉพาะตอน login; action อื่นใช้แค่ sessionToken
-    const { username, password, sessionToken: given, ...rest } = payload;
+    // password ส่งเฉพาะตอน login; action อื่นส่ง sessionToken และ field อื่นตามที่ส่งมา (รวม username เช่น adminCreateUser)
+    const { password, sessionToken: given, ...rest } = payload;
     const request =
       action === "login"
-        ? { action, username, password, ...rest }
+        ? { action, password, ...rest }
         : { action, sessionToken: given ?? getSession()?.token, ...rest };
 
     // อ่าน env ตรงนี้เพื่อให้ตอน build ปกติ เงื่อนไขเป็น false และโค้ด mock ไม่ถูกรวมใน bundle (ตรวจโดย scripts/check-no-mock-bundle.mjs)
