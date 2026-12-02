@@ -123,7 +123,7 @@ export function CornerPicker({ image, initial, guessed, onConfirm, onCancel }: C
       <div ref={wrapRef} className="relative mx-auto w-full max-w-xl touch-none select-none overflow-hidden rounded-control border border-border bg-muted" style={{ aspectRatio: `${image.width} / ${image.height}` }}>
         <canvas ref={canvasRef} aria-hidden className="absolute inset-0 h-full w-full" />
         <svg aria-hidden viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
-          <polygon points={points} fill="rgba(37,99,235,0.12)" stroke="#2563eb" strokeWidth="0.6" vectorEffect="non-scaling-stroke" />
+          <polygon points={points} className="fill-primary/15 stroke-primary" strokeWidth="2" vectorEffect="non-scaling-stroke" />
         </svg>
         {quad.map((p, i) => (
           <button
@@ -139,10 +139,10 @@ export function CornerPicker({ image, initial, guessed, onConfirm, onCancel }: C
             style={{ ...pct(p), touchAction: "none" }}
             className="absolute flex size-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
-            <span className={`size-5 rounded-full border-2 border-white shadow ${active === i ? "bg-warn" : "bg-primary"}`} />
+            <span className={`size-5 rounded-full border-2 border-card shadow ${active === i ? "bg-warn" : "bg-primary"}`} />
           </button>
         ))}
-        {dragging && <canvas ref={loupeRef} aria-hidden width={LOUPE} height={LOUPE} className="pointer-events-none absolute top-2 left-2 size-24 rounded-full border-2 border-white bg-card shadow-lg" />}
+        {dragging && <canvas ref={loupeRef} aria-hidden width={LOUPE} height={LOUPE} className="pointer-events-none absolute top-2 left-2 size-24 rounded-full border-2 border-card bg-card shadow-lg" />}
       </div>
 
       <div role="group" aria-label={active === null ? "ขยับมุม (เลือกมุมก่อน)" : `ขยับ${CORNER_NAMES[active]}`} className="flex items-center justify-center gap-2">
@@ -160,17 +160,19 @@ export function CornerPicker({ image, initial, guessed, onConfirm, onCancel }: C
         </p>
       )}
 
-      <div className="flex flex-wrap gap-3">
-        <Button variant="secondary" onClick={() => { setQuad(clone(initial)); setActive(null); setError(""); }}>
-          <RotateCcw aria-hidden size={18} />
-          รีเซ็ตกรอบ
-        </Button>
-        <Button variant="secondary" onClick={onCancel}>
-          ยกเลิก
-        </Button>
-        <Button onClick={confirm} className="flex-1">
+      <div className="flex flex-col gap-3">
+        <Button onClick={confirm} block>
           ใช้กรอบนี้
         </Button>
+        <div className="flex gap-3">
+          <Button variant="secondary" onClick={() => { setQuad(clone(initial)); setActive(null); setError(""); }} className="flex-1">
+            <RotateCcw aria-hidden size={18} />
+            รีเซ็ตกรอบ
+          </Button>
+          <Button variant="secondary" onClick={onCancel} className="flex-1">
+            ยกเลิก
+          </Button>
+        </div>
       </div>
     </div>
   );
