@@ -13,6 +13,27 @@ export interface AdminUser {
   lastLoginAt: string | null;
 }
 
+export interface LineWardSettings {
+  wardId: number;
+  name: string;
+  linked: boolean;
+  /** ท้าย 4 ตัวของ Group ID (ไม่ส่ง id เต็ม) */
+  groupHint: string | null;
+  linkedAt: string | null;
+  enabled: boolean;
+  notifyExpiry: boolean;
+  expiryDaysBefore: number;
+  notifyLow: boolean;
+  lowThresholdPct: number;
+  notifyRecord: boolean;
+}
+
+/** ตั้งค่า env บนเซิร์ฟเวอร์ครบหรือยัง (ไม่มีค่าลับ) */
+export interface LineConfigured {
+  push: boolean;
+  cron: boolean;
+}
+
 export interface AdminWard {
   id: number;
   name: string;

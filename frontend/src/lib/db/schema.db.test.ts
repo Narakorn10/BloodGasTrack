@@ -15,6 +15,7 @@ const EXPECTED_TABLES = [
   "import_raw",
   "line_link_codes",
   "line_links",
+  "line_notify_sent",
   "line_pending",
   "line_webhook_events",
   "login_attempts",
@@ -22,8 +23,11 @@ const EXPECTED_TABLES = [
   "sessions",
   "user_wards",
   "users",
+  "ward_line_settings",
   "wards",
 ];
+// ตารางของ 0005 (แจ้งเตือนไลน์): หายเมื่อรัน 0005_line_notify_rollback.sql
+const LINE_NOTIFY_TABLES = ["line_notify_sent", "ward_line_settings"];
 
 let db: PGlite;
 beforeEach(async () => {
@@ -298,7 +302,7 @@ describe("line_pending: ต้องตั้ง consumed_at ก่อนสร�
 });
 
 describe("ไฟล์ migration ไม่มีรหัสผ่านหรือความลับ", () => {
-  for (const file of ["0001_init.sql", "0001_init_rollback.sql", "0002_user_wards.sql", "0002_user_wards_rollback.sql", "0003_settings.sql", "0003_settings_rollback.sql", "0004_prehash.sql", "0004_prehash_rollback.sql"]) {
+  for (const file of ["0001_init.sql", "0001_init_rollback.sql", "0002_user_wards.sql", "0002_user_wards_rollback.sql", "0003_settings.sql", "0003_settings_rollback.sql", "0004_prehash.sql", "0004_prehash_rollback.sql", "0005_line_notify.sql", "0005_line_notify_rollback.sql"]) {
     it(`${file} ไม่มีรหัสผ่าน แฮชรหัส หรือ connection string`, () => {
       const text = readMigration(file);
       expect(text).not.toMatch(/PASSWORD\s+'/i); // CREATE ROLE ... PASSWORD '...'
@@ -314,6 +318,7 @@ describe("ไฟล์ migration ไม่มีรหัสผ่านหร�
 describe("ไฟล์ย้อนกลับ (rollback)", () => {
   it("ลบตารางครบและ role แอป แล้วรันซ้ำได้ ไม่ error", async () => {
     expect((await publicTables(db)).length).toBe(EXPECTED_TABLES.length);
+    await applyMigration(db, "0005_line_notify_rollback.sql");
     await applyMigration(db, "0004_prehash_rollback.sql");
     await applyMigration(db, "0003_settings_rollback.sql");
     await applyMigration(db, "0002_user_wards_rollback.sql");
@@ -321,6 +326,7 @@ describe("ไฟล์ย้อนกลับ (rollback)", () => {
     expect(await publicTables(db)).toEqual([]);
     const role = await db.query("SELECT 1 FROM pg_roles WHERE rolname = 'bgt_app'");
     expect(role.rows).toHaveLength(0);
+    await applyMigration(db, "0005_line_notify_rollback.sql");
     await applyMigration(db, "0004_prehash_rollback.sql");
     await applyMigration(db, "0003_settings_rollback.sql"); // รันซ้ำ (บนฐานว่าง)
     await applyMigration(db, "0002_user_wards_rollback.sql");
@@ -329,6 +335,7 @@ describe("ไฟล์ย้อนกลับ (rollback)", () => {
   });
 
   it("ย้อนกลับแล้วรัน 0001_init.sql ใหม่ได้ (วนซ้อมได้) และบนฐานว่างก็ย้อนกลับได้โดยไม่ error", async () => {
+    await applyMigration(db, "0005_line_notify_rollback.sql");
     await applyMigration(db, "0004_prehash_rollback.sql");
     await applyMigration(db, "0003_settings_rollback.sql");
     await applyMigration(db, "0002_user_wards_rollback.sql");
@@ -337,9 +344,11 @@ describe("ไฟล์ย้อนกลับ (rollback)", () => {
     await applyMigration(db, "0002_user_wards.sql");
     await applyMigration(db, "0003_settings.sql");
     await applyMigration(db, "0004_prehash.sql");
+    await applyMigration(db, "0005_line_notify.sql");
     expect(await publicTables(db)).toEqual(EXPECTED_TABLES);
     const empty = newEmptyDb();
     try {
+      await applyMigration(empty, "0005_line_notify_rollback.sql");
       await applyMigration(empty, "0004_prehash_rollback.sql");
       await applyMigration(empty, "0003_settings_rollback.sql");
       await applyMigration(empty, "0002_user_wards_rollback.sql");
@@ -381,15 +390,18 @@ describe("0002: user_wards (ช่างดูแลหลายหอ)", () => 
   it("rollback 0002 ลบแค่ user_wards: 0001 ยังสมบูรณ์ (ตารางเดิมและข้อมูลเดิมอยู่ครบ) และรันซ้ำได้", async () => {
     const w = await addWard("WardA");
     await addUser("nurse1", w);
+    await applyMigration(db, "0005_line_notify_rollback.sql");
     await applyMigration(db, "0004_prehash_rollback.sql");
     await applyMigration(db, "0003_settings_rollback.sql");
     await applyMigration(db, "0002_user_wards_rollback.sql");
     await applyMigration(db, "0002_user_wards_rollback.sql");
-    expect(await publicTables(db)).toEqual(EXPECTED_TABLES.filter((t) => t !== "user_wards" && t !== "admin_audit"));
+    expect(await publicTables(db)).toEqual(EXPECTED_TABLES.filter((t) => t !== "user_wards" && t !== "admin_audit" && !LINE_NOTIFY_TABLES.includes(t)));
     const r = await db.query<{ n: number }>("SELECT count(*)::int AS n FROM users");
     expect(r.rows[0].n).toBe(1);
     await applyMigration(db, "0002_user_wards.sql"); // ใส่กลับได้
     await applyMigration(db, "0003_settings.sql");
+    await applyMigration(db, "0004_prehash.sql");
+    await applyMigration(db, "0005_line_notify.sql");
     expect(await publicTables(db)).toEqual(EXPECTED_TABLES);
   });
 
@@ -397,7 +409,7 @@ describe("0002: user_wards (ช่างดูแลหลายหอ)", () => 
     const d = await newDbAt0001();
     try {
       await applyMigration(d, "0002_user_wards.sql");
-      expect(await publicTables(d)).toEqual(EXPECTED_TABLES.filter((t) => t !== "admin_audit"));
+      expect(await publicTables(d)).toEqual(EXPECTED_TABLES.filter((t) => t !== "admin_audit" && !LINE_NOTIFY_TABLES.includes(t)));
     } finally {
       await d.close();
     }
@@ -499,11 +511,13 @@ describe("0003: ตั้งค่า (รหัสชั่วคราว + ad
     const w = await addWard("WardA");
     const t = await addUser("tech1");
     await db.query("INSERT INTO user_wards(user_id, ward_id) VALUES ($1, $2)", [t, w]);
+    await applyMigration(db, "0005_line_notify_rollback.sql");
     await applyMigration(db, "0004_prehash_rollback.sql");
     await applyMigration(db, "0003_settings_rollback.sql");
+    await applyMigration(db, "0005_line_notify_rollback.sql");
     await applyMigration(db, "0004_prehash_rollback.sql");
     await applyMigration(db, "0003_settings_rollback.sql");
-    expect(await publicTables(db)).toEqual(EXPECTED_TABLES.filter((x) => x !== "admin_audit"));
+    expect(await publicTables(db)).toEqual(EXPECTED_TABLES.filter((x) => x !== "admin_audit" && !LINE_NOTIFY_TABLES.includes(x)));
     const cols = await db.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name IN ('password_must_change','password_temp_expires_at')");
     expect(cols.rows).toHaveLength(0);
     const kept = await db.query<{ n: number }>("SELECT count(*)::int AS n FROM user_wards");
@@ -513,6 +527,7 @@ describe("0003: ตั้งค่า (รหัสชั่วคราว + ad
       expect(await asApp(db, () => failure(db, sql)), sql).toMatch(/permission denied/i);
     }
     await applyMigration(db, "0003_settings.sql");
+    await applyMigration(db, "0005_line_notify.sql"); // 0005 ต่อจาก 0003 ได้เลย (ไม่ต้องใช้คอลัมน์ของ 0004)
     expect(await publicTables(db)).toEqual(EXPECTED_TABLES);
   });
 
