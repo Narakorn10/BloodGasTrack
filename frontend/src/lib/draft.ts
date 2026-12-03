@@ -2,6 +2,7 @@
 // แล้วผ่านหน้ายืนยันเดียวกัน; ทุกช่องบอกที่มาของค่า (manual / previous / ocr)
 import type { BloodGasRecord } from "./types";
 import { bangkokDay } from "./format";
+import type { FieldReading } from "./ocr/parse";
 import { DRAFT_PREFIX, getSession } from "./session";
 
 export type FieldSource = "manual" | "previous" | "ocr";
@@ -11,6 +12,8 @@ export interface DraftField<T> {
   value: T | null;
   source: FieldSource;
   needsReview: boolean;
+  /** ระบบอ่านช่องนี้จากรูปแล้วไม่ได้ค่า: ยังเป็นค่าเดิมของครั้งก่อน ต้องให้คนยืนยันหรือกรอกใหม่ก่อนบันทึก */
+  unread?: boolean;
 }
 
 /** ช่อง % เก็บข้อความที่พิมพ์ไว้ตามจริง (เช่น "85%") จนกว่าจะส่ง */
@@ -86,6 +89,32 @@ export function applyReadings(d: RecordDraft, readings: Partial<Record<ReadingKe
     const v = readings[key];
     if (isEmpty(v)) continue;
     next = withField(next, key, typeof v === "number" ? v : String(v), source);
+  }
+  return next;
+}
+
+/**
+ * ระยะ 2 (หน้าจอถ่ายรูป): เติมค่าที่อ่านจากรูปพร้อมความมั่นใจต่อช่อง
+ * - ทุกค่าที่อ่านจากรูป → needsReview:true (บังคับติ๊ก "ตรวจแล้ว" แม้ OCR มั่นใจ: อ่านผิดแต่มั่นใจเป็นความเสี่ยงที่ระบบตรวจเองไม่ได้)
+ * - ไม่มีค่า (อ่านไม่ได้) → ไม่แตะช่อง (ผู้เรียกแสดงข้อความ "อ่านไม่ได้ กรุณากรอกเอง")
+ * onlyOcrSourced: คำนวณใหม่ (เช่น ผู้ใช้ติ๊ก "เปลี่ยนแพ็ก") เฉพาะช่องที่ยังเป็นค่าจากรูป — ช่องที่ผู้ใช้พิมพ์ทับแล้วไม่ถูกแตะ
+ */
+export function applyOcrReadings(d: RecordDraft, readings: Partial<Record<ReadingKey, FieldReading>>, opts: { onlyOcrSourced?: boolean } = {}): RecordDraft {
+  let next = d;
+  for (const key of READING_KEYS) {
+    const r = readings[key];
+    if (!r) continue;
+    const cur = next[key];
+    // ช่องที่ผู้ใช้พิมพ์เองแล้วไม่ถูกเขียนทับ (ช่อง manual ที่ยังว่างรับค่าได้)
+    if (cur.source === "manual" && !isEmpty(cur.value)) continue;
+    // คำนวณใหม่: เฉพาะช่องที่ยังเป็นผลจากรูป (ค่าที่อ่านได้ หรือช่องที่อ่านไม่ได้)
+    if (opts.onlyOcrSourced && cur.source !== "ocr" && !cur.unread) continue;
+    if (isEmpty(r.value)) {
+      // อ่านไม่ได้ = คงค่าเดิมไว้ แต่ห้ามให้ผ่านเงียบ: บังคับตรวจในหน้ายืนยัน
+      next = { ...touch(next), [key]: { ...cur, needsReview: true, unread: true } };
+      continue;
+    }
+    next = { ...touch(next), [key]: { value: typeof r.value === "number" ? r.value : String(r.value), source: "ocr", needsReview: true } };
   }
   return next;
 }

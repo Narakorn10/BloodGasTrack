@@ -23,3 +23,6 @@ export const OCR_LAYOUT: { width: 1000; height: 750; cells: Record<CellKey, Cell
     washTime: box("wash", "time"), reagentTime: box("reagent", "time"), qcTime: box("qc", "time"),
   },
 };
+
+/** แถบสถานะที่ใช้เป็นภาพประกอบให้คนตรวจ (หัวคอลัมน์ + 3 แถวของค่า) — ครอปเท่านี้เท่านั้น ส่วนอื่นของจอห้ามเก็บ/แสดง */
+export const STRIP_BOX: CellBox = { x: 0.05, y: 0.27, w: 0.68, h: 0.2 };

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BloodGasRecord } from "./types";
 import { DRAFT_PREFIX, setSession } from "./session";
 import {
-  applyReadings, diffDraft, editDraft, markDraftSent, draftFromLastRecord, draftToSavePayload, loadDraftLocally, parsePercent,
+  applyOcrReadings, applyReadings, diffDraft, editDraft, markDraftSent, draftFromLastRecord, draftToSavePayload, loadDraftLocally, parsePercent,
   saveDraftLocally, setDraftField, validateDraft, warnDraft, DRAFT_TTL_MS,
 } from "./draft";
 
@@ -225,5 +225,44 @@ describe("requestId หมุนเมื่อแก้ค่าหลังเ
     const loaded = loadDraftLocally(WARD)!;
     expect(loaded.sent).toBe(true);
     expect(setDraftField(loaded, "reagent", "70").requestId).not.toBe(sent.requestId);
+  });
+});
+
+describe("applyOcrReadings (หน้าจอถ่ายรูป: ความมั่นใจต่อช่อง)", () => {
+  const ok = (value: number | string) => ({ value, confident: true as const });
+  const doubt = (value: number | string) => ({ value, confident: false as const, reason: "low_confidence" as const });
+
+  it("ค่าจากรูปทุกค่า (มั่นใจหรือไม่) → needsReview:true · source เป็น ocr", () => {
+    const d = applyOcrReadings(draftFromLastRecord(WARD, last), { reagent: ok(72), wash: doubt(55), washExpiry: ok("2026-12-15") });
+    expect(d.reagent).toEqual({ value: 72, source: "ocr", needsReview: true });
+    expect(d.wash).toEqual({ value: 55, source: "ocr", needsReview: true });
+    expect(d.washExpiry).toEqual({ value: "2026-12-15", source: "ocr", needsReview: true });
+  });
+  it("อ่านไม่ได้ (value null) → คงค่าเดิมไว้ แต่ติดธง unread + needsReview:true (บังคับตรวจ ไม่บันทึกค่าเก่าเงียบ ๆ)", () => {
+    const readings = { qc: { value: null, confident: false as const, reason: "unread" as const }, reagent: ok(70) };
+    const d = applyOcrReadings(draftFromLastRecord(WARD, last), readings);
+    expect(d.qc).toEqual({ value: 40, source: "previous", needsReview: true, unread: true });
+    expect(d.reagent.unread).toBeUndefined();
+  });
+  it("ผู้ใช้พิมพ์ช่องที่อ่านไม่ได้เอง → ธง unread หาย ถือว่าตรวจแล้ว", () => {
+    const d0 = applyOcrReadings(draftFromLastRecord(WARD, last), { qc: { value: null, confident: false as const, reason: "unread" as const } });
+    expect(setDraftField(d0, "qc", "41").qc).toEqual({ value: "41", source: "manual", needsReview: false });
+  });
+  it("ไม่เขียนทับช่องที่ผู้ใช้พิมพ์เองแล้ว (manual ที่มีค่า) ทั้งค่าที่อ่านได้และอ่านไม่ได้", () => {
+    const d0 = setDraftField(setDraftField(draftFromLastRecord(WARD, last), "reagent", "77"), "qc", "41");
+    const d = applyOcrReadings(d0, { reagent: ok(70), qc: { value: null, confident: false as const, reason: "unread" as const } });
+    expect(d.reagent).toEqual({ value: "77", source: "manual", needsReview: false });
+    expect(d.qc).toEqual({ value: "41", source: "manual", needsReview: false });
+  });
+  it("ช่อง manual ที่ยังว่าง (ไม่มีครั้งก่อน) รับค่าจากรูปได้", () => {
+    const d = applyOcrReadings(draftFromLastRecord(WARD, null), { reagent: ok(70) });
+    expect(d.reagent).toEqual({ value: 70, source: "ocr", needsReview: true });
+  });
+  it("onlyOcrSourced: คำนวณใหม่เฉพาะช่องที่ยังเป็นค่าจากรูป ช่องที่ผู้ใช้พิมพ์ทับแล้วไม่ถูกแตะ", () => {
+    let d = applyOcrReadings(draftFromLastRecord(WARD, last), { reagent: doubt(90), wash: doubt(55) });
+    d = setDraftField(d, "wash", "58"); // ผู้ใช้แก้เอง
+    d = applyOcrReadings(d, { reagent: ok(90), wash: ok(55) }, { onlyOcrSourced: true });
+    expect(d.reagent).toEqual({ value: 90, source: "ocr", needsReview: true });
+    expect(d.wash).toEqual({ value: "58", source: "manual", needsReview: false });
   });
 });
