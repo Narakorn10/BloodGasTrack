@@ -46,7 +46,7 @@ const hasOtherValues = (d: RecordDraft) => d.comment !== "" || d.waste !== "ไ�
 
 const PACK_FLAGS: readonly Flag[] = ["reagentPackChanged", "washPackChanged", "qcPackChanged"];
 const UNREAD_NOTE = "อ่านไม่ได้ ยังเป็นค่าเดิม กรุณากรอกเอง (หรือยืนยันค่าเดิมในหน้ายืนยัน)";
-const DOUBT_NOTE = "ไม่มั่นใจค่านี้ กรุณาตรวจกับหน้าจอเครื่อง";
+const DOUBT_NOTE = "ค่านี้อ่านจากรูป กรุณาตรวจกับหน้าจอเครื่อง";
 
 export function RecordForm({ ward, last, initialDraft = null, ocrDeps }: RecordFormProps) {
   const router = useRouter();

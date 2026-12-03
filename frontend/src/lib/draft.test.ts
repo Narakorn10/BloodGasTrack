@@ -232,11 +232,11 @@ describe("applyOcrReadings (หน้าจอถ่ายรูป: ควา�
   const ok = (value: number | string) => ({ value, confident: true as const });
   const doubt = (value: number | string) => ({ value, confident: false as const, reason: "low_confidence" as const });
 
-  it("มั่นใจ → needsReview:false · ไม่มั่นใจแต่มีค่า → needsReview:true · source เป็น ocr ทั้งคู่", () => {
+  it("ค่าจากรูปทุกค่า (มั่นใจหรือไม่) → needsReview:true · source เป็น ocr", () => {
     const d = applyOcrReadings(draftFromLastRecord(WARD, last), { reagent: ok(72), wash: doubt(55), washExpiry: ok("2026-12-15") });
-    expect(d.reagent).toEqual({ value: 72, source: "ocr", needsReview: false });
+    expect(d.reagent).toEqual({ value: 72, source: "ocr", needsReview: true });
     expect(d.wash).toEqual({ value: 55, source: "ocr", needsReview: true });
-    expect(d.washExpiry).toEqual({ value: "2026-12-15", source: "ocr", needsReview: false });
+    expect(d.washExpiry).toEqual({ value: "2026-12-15", source: "ocr", needsReview: true });
   });
   it("อ่านไม่ได้ (value null) → คงค่าเดิมไว้ แต่ติดธง unread + needsReview:true (บังคับตรวจ ไม่บันทึกค่าเก่าเงียบ ๆ)", () => {
     const readings = { qc: { value: null, confident: false as const, reason: "unread" as const }, reagent: ok(70) };
@@ -256,13 +256,13 @@ describe("applyOcrReadings (หน้าจอถ่ายรูป: ควา�
   });
   it("ช่อง manual ที่ยังว่าง (ไม่มีครั้งก่อน) รับค่าจากรูปได้", () => {
     const d = applyOcrReadings(draftFromLastRecord(WARD, null), { reagent: ok(70) });
-    expect(d.reagent).toEqual({ value: 70, source: "ocr", needsReview: false });
+    expect(d.reagent).toEqual({ value: 70, source: "ocr", needsReview: true });
   });
   it("onlyOcrSourced: คำนวณใหม่เฉพาะช่องที่ยังเป็นค่าจากรูป ช่องที่ผู้ใช้พิมพ์ทับแล้วไม่ถูกแตะ", () => {
     let d = applyOcrReadings(draftFromLastRecord(WARD, last), { reagent: doubt(90), wash: doubt(55) });
     d = setDraftField(d, "wash", "58"); // ผู้ใช้แก้เอง
     d = applyOcrReadings(d, { reagent: ok(90), wash: ok(55) }, { onlyOcrSourced: true });
-    expect(d.reagent).toEqual({ value: 90, source: "ocr", needsReview: false });
+    expect(d.reagent).toEqual({ value: 90, source: "ocr", needsReview: true });
     expect(d.wash).toEqual({ value: "58", source: "manual", needsReview: false });
   });
 });

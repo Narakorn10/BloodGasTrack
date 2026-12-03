@@ -103,6 +103,8 @@ describe("RecordForm + ถ่ายรูปหน้าจอ", () => {
     const confirm = within(dialog).getByRole("button", { name: "ยืนยันบันทึก" }) as HTMLButtonElement;
     expect(confirm.disabled).toBe(true);
     await u.click(within(item).getByRole("checkbox"));
+    expect(confirm.disabled).toBe(true); // ช่องที่อ่านได้ก็ต้องติ๊กด้วย
+    for (const cb of within(dialog).getAllByRole("checkbox")) if (!(cb as HTMLInputElement).checked) await u.click(cb);
     expect(confirm.disabled).toBe(false);
   });
 
@@ -139,7 +141,7 @@ describe("RecordForm + ถ่ายรูปหน้าจอ", () => {
     expect(pct("Wash เหลือ (%)").dataset.source).toBe("manual");
   });
 
-  it("OCR เติม 6 ช่องที่ค่าเหมือนครั้งก่อนทั้งหมด → หน้ายืนยันแสดงครบ 6 ช่อง + ภาพครอป และกดยืนยันได้โดยไม่ต้องติ๊ก", async () => {
+  it("OCR เติม 6 ช่องที่ค่าเหมือนครั้งก่อนทั้งหมด → หน้ายืนยันแสดงครบ 6 ช่อง + ภาพครอป และต้องติ๊กครบ 6 ช่องก่อนยืนยัน", async () => {
     const { read, u } = open(SAME);
     await read();
     await u.click(screen.getByRole("button", { name: "ตรวจและบันทึก" }));
@@ -148,13 +150,17 @@ describe("RecordForm + ถ่ายรูปหน้าจอ", () => {
     for (const label of ["Reagent (%)", "Reagent วันหมดอายุ", "Wash (%)", "Wash วันหมดอายุ", "QC (%)", "QC วันหมดอายุ"]) {
       expect(within(dialog).getByRole("listitem", { name: label })).toBeTruthy();
     }
-    expect(within(dialog).queryAllByRole("checkbox")).toHaveLength(0);
-    await u.click(within(dialog).getByRole("button", { name: "ยืนยันบันทึก" }));
+    const boxes = within(dialog).getAllByRole("checkbox");
+    expect(boxes).toHaveLength(6);
+    const confirm = within(dialog).getByRole("button", { name: "ยืนยันบันทึก" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    for (const b of boxes) await u.click(b);
+    await u.click(confirm);
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(push).toHaveBeenCalledWith("/dashboard");
   });
 
-  it("ติ๊ก/เอาติ๊ก 'เปลี่ยนแพ็ก' หลังอ่านรูป → ความมั่นใจของ % ช่องนั้นคำนวณใหม่ (กระโดด → มั่นใจ → กระโดดอีกครั้ง)", async () => {
+  it("ติ๊ก/เอาติ๊ก 'เปลี่ยนแพ็ก' หลังอ่านรูป → ค่าจากรูปยังต้องตรวจครบทุกช่อง (นโยบายบังคับติ๊กทุกช่อง ไม่ขึ้นกับความมั่นใจ)", async () => {
     const { read, u } = open([...SAME.filter((c) => c.key !== "reagentPct"), cell("reagentPct", "95")]); // ครั้งก่อน 80 → ขึ้น 15 จุด
     await read();
     const review = async () => {
@@ -164,13 +170,13 @@ describe("RecordForm + ถ่ายรูปหน้าจอ", () => {
       await u.click(within(dialog).getByRole("button", { name: "กลับไปแก้" }));
       return n;
     };
-    expect(screen.getByText("ไม่มั่นใจค่านี้ กรุณาตรวจกับหน้าจอเครื่อง")).toBeTruthy();
-    expect(await review()).toBe(1);
+    expect(screen.getAllByText("ค่านี้อ่านจากรูป กรุณาตรวจกับหน้าจอเครื่อง")).toHaveLength(6);
+    expect(await review()).toBe(6);
     await u.click(screen.getByLabelText("เปลี่ยนแพ็ก Reagent ใหม่"));
-    expect(screen.queryByText("ไม่มั่นใจค่านี้ กรุณาตรวจกับหน้าจอเครื่อง")).toBeNull();
-    expect(await review()).toBe(0);
+    expect(screen.getAllByText("ค่านี้อ่านจากรูป กรุณาตรวจกับหน้าจอเครื่อง")).toHaveLength(6);
+    expect(await review()).toBe(6);
     await u.click(screen.getByLabelText("เปลี่ยนแพ็ก Reagent ใหม่"));
-    expect(await review()).toBe(1);
+    expect(await review()).toBe(6);
   });
 
   it("ติ๊กเปลี่ยนแพ็กไม่ไปแตะช่องที่ผู้ใช้พิมพ์ทับแล้ว", async () => {

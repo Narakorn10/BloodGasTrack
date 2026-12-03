@@ -121,20 +121,29 @@ describe("ReviewSheet: ค่าจากรูป (OCR)", () => {
     expect(img.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("ค่าที่มั่นใจ: ไม่ต้องติ๊กทีละช่อง กดยืนยันได้เลย (การกดยืนยันนับเป็นการตรวจ)", async () => {
+  it("ค่าที่มั่นใจ: ก็ต้องติ๊ก 'ตรวจแล้ว' ทุกช่อง (นโยบาย: อ่านผิดแต่มั่นใจ ระบบตรวจเองไม่ได้)", async () => {
     const { onConfirm } = setup(sameAsBefore(), { evidence: strip });
-    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
-    await userEvent.setup().click(screen.getByRole("button", { name: "ยืนยันบันทึก" }));
+    const u = userEvent.setup();
+    const boxes = screen.getAllByRole("checkbox");
+    expect(boxes).toHaveLength(6);
+    const confirm = screen.getByRole("button", { name: "ยืนยันบันทึก" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    for (const b of boxes) await u.click(b);
+    expect(confirm.disabled).toBe(false);
+    await u.click(confirm);
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
-  it("ค่าที่ไม่มั่นใจ: มีกรอบเตือน + ต้องติ๊ก 'ตรวจแล้ว' เฉพาะช่องนั้น ส่วนช่องมั่นใจไม่มีช่องติ๊ก", async () => {
+  it("ค่าจากรูปทุกช่อง (มั่นใจหรือไม่) มีช่องติ๊ก 'ตรวจแล้ว' และต้องติ๊กครบก่อนยืนยัน", async () => {
     const d = applyOcrReadings(draftFromLastRecord(WARD, last), { reagent: ok(78), wash: doubt(55) });
     setup(d, { evidence: strip });
-    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    expect(screen.getAllByRole("checkbox")).toHaveLength(2);
     const confirm = screen.getByRole("button", { name: "ยืนยันบันทึก" }) as HTMLButtonElement;
     expect(confirm.disabled).toBe(true);
-    await userEvent.setup().click(screen.getByRole("checkbox", { name: "ตรวจแล้ว Wash (%)" }));
+    const u = userEvent.setup();
+    await u.click(screen.getByRole("checkbox", { name: "ตรวจแล้ว Wash (%)" }));
+    expect(confirm.disabled).toBe(true);
+    await u.click(screen.getByRole("checkbox", { name: "ตรวจแล้ว Reagent (%)" }));
     expect(confirm.disabled).toBe(false);
   });
 
@@ -161,6 +170,8 @@ describe("ReviewSheet: ค่าจากรูป (OCR)", () => {
     const confirm = screen.getByRole("button", { name: "ยืนยันบันทึก" }) as HTMLButtonElement;
     expect(confirm.disabled).toBe(true);
     await userEvent.setup().click(within(item).getByRole("checkbox", { name: "ตรวจแล้ว Wash (%)" }));
+    expect(confirm.disabled).toBe(true); // Reagent ที่อ่านได้ก็ต้องติ๊กเช่นกัน
+    await userEvent.setup().click(screen.getByRole("checkbox", { name: "ตรวจแล้ว Reagent (%)" }));
     expect(confirm.disabled).toBe(false);
     await userEvent.setup().click(confirm);
     expect(onConfirm).toHaveBeenCalledTimes(1);

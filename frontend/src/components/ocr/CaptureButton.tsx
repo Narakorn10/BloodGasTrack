@@ -1,7 +1,7 @@
 "use client";
 
-import { Camera } from "lucide-react";
-import { useId, type ChangeEvent, type Ref } from "react";
+import { Camera, Images } from "lucide-react";
+import { useId, type ChangeEvent, type ReactNode, type Ref } from "react";
 import { buttonClass } from "../ui/Button";
 
 interface CaptureButtonProps {
@@ -10,8 +10,16 @@ interface CaptureButtonProps {
   inputRef?: Ref<HTMLInputElement>;
 }
 
-/** ปุ่มถ่ายรูปหน้าจอ: <input type=file capture> ให้กล้องของระบบจัดการโฟกัส/แฟลชเอง (ไม่ใช้ getUserMedia) */
-export function CaptureButton({ onFile, disabled = false, inputRef }: CaptureButtonProps) {
+interface PickerProps {
+  onFile: (file: File) => void;
+  disabled: boolean;
+  inputRef?: Ref<HTMLInputElement>;
+  /** true = เปิดกล้องหลังทันที; false = ไม่ใส่ capture เพื่อให้ iOS/Android เปิดคลังรูป (หรือให้เลือกกล้อง/คลัง) */
+  camera: boolean;
+  children: ReactNode;
+}
+
+function FilePicker({ onFile, disabled, inputRef, camera, children }: PickerProps) {
   const id = useId();
   function onChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -19,15 +27,44 @@ export function CaptureButton({ onFile, disabled = false, inputRef }: CaptureBut
     if (file) onFile(file);
   }
   return (
-    <>
-      <input ref={inputRef} id={id} type="file" accept="image/*" capture="environment" disabled={disabled} onChange={onChange} className="sr-only peer" />
+    // ห่อเป็นคู่ ๆ เพื่อให้ peer-focus ของแต่ละปุ่มไม่ปนกัน
+    <div>
+      <input
+        ref={inputRef}
+        id={id}
+        type="file"
+        accept="image/*"
+        {...(camera ? { capture: "environment" as const } : {})}
+        disabled={disabled}
+        onChange={onChange}
+        className="sr-only peer"
+      />
       <label
         htmlFor={id}
-        className={`${buttonClass("secondary", true, "cursor-pointer peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary")} ${disabled ? "pointer-events-none opacity-60" : ""}`}
+        className={`${buttonClass(camera ? "secondary" : "ghost", true, "cursor-pointer peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary")} ${disabled ? "pointer-events-none opacity-60" : ""}`}
       >
+        {children}
+      </label>
+    </div>
+  );
+}
+
+/**
+ * ปุ่มรับรูปหน้าจอ 2 ทาง (ไม่ใช้ getUserMedia — ให้ระบบเครื่องจัดการโฟกัส/แฟลชเอง):
+ * - ถ่ายรูป: <input type=file capture> เปิดกล้องหลัง
+ * - เลือกจากคลังรูปภาพ: <input type=file> ไม่มี capture (บน iOS ถ้าใส่ capture จะข้ามคลังรูปไปเปิดกล้องเลย)
+ */
+export function CaptureButton({ onFile, disabled = false, inputRef }: CaptureButtonProps) {
+  return (
+    <div className="flex flex-col gap-2">
+      <FilePicker onFile={onFile} disabled={disabled} inputRef={inputRef} camera>
         <Camera aria-hidden size={20} />
         ถ่ายรูปหน้าจอ
-      </label>
-    </>
+      </FilePicker>
+      <FilePicker onFile={onFile} disabled={disabled} camera={false}>
+        <Images aria-hidden size={20} />
+        เลือกรูปจากคลังรูปภาพ
+      </FilePicker>
+    </div>
   );
 }

@@ -43,6 +43,19 @@ describe("OcrCapture", () => {
     expect(screen.getByText(/ไม่เก็บรูป/)).toBeTruthy();
   });
 
+  it("มีปุ่ม 'เลือกรูปจากคลังรูปภาพ' (ไม่มี capture จึงเปิดคลังรูปได้บน iOS) และเลือกจากคลังแล้วเข้าขั้นวางกรอบเหมือนถ่ายรูป", async () => {
+    const { container, deps } = setup();
+    const inputs = container.querySelectorAll<HTMLInputElement>('input[type="file"]');
+    expect(inputs).toHaveLength(2);
+    const gallery = inputs[1];
+    expect(gallery.hasAttribute("capture")).toBe(false);
+    expect(gallery.accept).toBe("image/*");
+    expect(screen.getByText("เลือกรูปจากคลังรูปภาพ")).toBeTruthy();
+    await userEvent.setup().upload(gallery, new File(["x"], "g.jpg", { type: "image/jpeg" }));
+    expect(await screen.findByText(/ระบบเดากรอบหน้าจอให้แล้ว/)).toBeTruthy();
+    expect(deps.loadImage).toHaveBeenCalledTimes(1);
+  });
+
   it("เลือกรูป → แสดงตัววางมุมพร้อมกรอบที่ระบบเดา → ยังไม่อ่านจนกว่าจะกด 'ใช้กรอบนี้'", async () => {
     const { pick, deps } = setup();
     await pick();
