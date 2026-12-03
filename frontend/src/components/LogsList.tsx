@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, Loader2 } from "lucide-react";
+import { ArrowRight, Download, Loader2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
@@ -9,6 +9,8 @@ import { thaiError } from "@/lib/messages";
 import type { AuditLogEntry } from "@/lib/types";
 import { hasFilters, LogFilters, NO_FILTERS, type LogFilterValues } from "./LogFilters";
 import { Button } from "./ui/Button";
+import { LogDetailDialog } from "./LogDetailDialog";
+import { LogExportDialog } from "./LogExportDialog";
 
 const PAGE = 20;
 const MAX_CHANGES = 3;
@@ -28,7 +30,17 @@ function params(ward: string, f: LogFilterValues, cursor?: string): Record<strin
   };
 }
 
-function LogItem({ log }: { log: AuditLogEntry }) {
+function filterSummary(f: LogFilterValues): string {
+  if (!hasFilters(f)) return "ทั้งหมด (ไม่กรอง)";
+  const parts: string[] = [];
+  if (f.dateFrom || f.dateTo) parts.push(`วันที่ ${f.dateFrom || "…"} ถึง ${f.dateTo || "…"}`);
+  if (f.eventTypes.length > 0) parts.push(f.eventTypes.map((t) => EVENT_LABEL[t] ?? t).join(", "));
+  if (f.onlyWithComment) parts.push("เฉพาะที่มีหมายเหตุ");
+  if (f.query.trim()) parts.push(`ค้นหา “${f.query.trim()}”`);
+  return parts.join(" · ");
+}
+
+function LogItem({ log, onOpen }: { log: AuditLogEntry; onOpen: () => void }) {
   const shown = log.changes.slice(0, MAX_CHANGES);
   return (
     <li className="flex flex-col gap-2 rounded-card border border-border bg-card p-4">
@@ -59,6 +71,9 @@ function LogItem({ log }: { log: AuditLogEntry }) {
         </div>
       )}
       {log.comment.trim() && <p className="rounded-control bg-muted px-3 py-2">{log.comment}</p>}
+      <Button variant="ghost" className="self-start" onClick={onOpen} aria-label={`ดูรายละเอียด ${formatDateTime(log.timestamp)}`}>
+        ดูรายละเอียด
+      </Button>
     </li>
   );
 }
@@ -68,6 +83,8 @@ export function LogsList({ ward }: { ward: string }) {
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [moreBusy, setMoreBusy] = useState(false);
+  const [detail, setDetail] = useState<AuditLogEntry | null>(null);
+  const [exporting, setExporting] = useState(false);
   const key = `${ward}#${attempt}#${JSON.stringify(filters)}`;
   const keyRef = useRef(key);
   useEffect(() => {
@@ -112,6 +129,10 @@ export function LogsList({ ward }: { ward: string }) {
   return (
     <div className="flex flex-col gap-4">
       <LogFilters applied={filters} onApply={setFilters} />
+      <Button variant="secondary" className="self-start" onClick={() => setExporting(true)}>
+        <Download aria-hidden size={18} />
+        ส่งออกประวัติ (CSV)
+      </Button>
       {!current && (
         <p role="status" className="flex items-center gap-2 text-muted-foreground">
           <Loader2 aria-hidden size={18} className="animate-spin motion-reduce:animate-none" />
@@ -132,7 +153,7 @@ export function LogsList({ ward }: { ward: string }) {
       {current && current.logs.length > 0 && (
         <ul className="flex flex-col gap-3">
           {current.logs.map((l) => (
-            <LogItem key={l.id} log={l} />
+            <LogItem key={l.id} log={l} onOpen={() => setDetail(l)} />
           ))}
         </ul>
       )}
@@ -141,6 +162,8 @@ export function LogsList({ ward }: { ward: string }) {
           โหลดเพิ่ม
         </Button>
       )}
+      {detail && <LogDetailDialog log={detail} onClose={() => setDetail(null)} />}
+      {exporting && <LogExportDialog ward={ward} baseParams={params(ward, filters)} filterSummary={filterSummary(filters)} onClose={() => setExporting(false)} />}
     </div>
   );
 }
