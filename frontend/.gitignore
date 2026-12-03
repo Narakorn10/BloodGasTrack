@@ -42,3 +42,21 @@ next-env.d.ts
 
 # ไฟล์ชื่อผู้ใช้+รหัสของบัญชีทดสอบ preview (scripts/seed-preview.ts) — ห้ามขึ้น repo
 .seed-credentials.local
+
+# รูปและเฉลยสำหรับวัดผล OCR (scripts/ocr-eval.ts) — repo สาธารณะ ห้ามมีรูปจริง/ค่าจริง; รูปทดสอบต้องอยู่นอก repo
+# กันกว้าง: รูปทุกชนิด (ทั้งตัวพิมพ์เล็ก/ใหญ่) ในทุกโฟลเดอร์ของ frontend — ตอนเขียนกฎนี้ไม่มีไฟล์รูปที่ track อยู่เลย (git ls-files)
+# ถ้าต้องเพิ่ม asset ของเว็บจริง ๆ (เช่น icon) ให้เพิ่มข้อยกเว้น `!path/to/file.png` ที่ท้ายกฎนี้ พร้อมรีวิวว่าไม่ใช่รูปจริง
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[pP][nN][gG]
+*.[hH][eE][iI][cC]
+*.[hH][eE][iI][fF]
+*.[wW][eE][bB][pP]
+*.[gG][iI][fF]
+*.[bB][mM][pP]
+*.[tT][iI][fF]
+*.[tT][iI][fF][fF]
+*.[aA][vV][iI][fF]
+labels*.json
+/ocr-samples/
+/scripts/ocr-samples/

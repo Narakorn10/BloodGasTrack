@@ -1,0 +1,126 @@
+// OCR ในเบราว์เซอร์: Tesseract.js ใน Web Worker ด้วยไฟล์ที่โฮสต์เอง (/ocr/*) — ไม่โหลดจาก CDN, ไม่เขียน IndexedDB,
+// ไม่ log ค่าที่อ่านได้ และไม่ส่งภาพออกนอกเครื่อง
+import type { CellKey, CellRead } from "./parse";
+import type { PixelImage } from "./pixels";
+
+export const OCR_ASSET_PATHS = {
+  worker: "/ocr/worker.min.js",
+  core: "/ocr/tesseract-core-simd-lstm.js", // ชี้ไฟล์ตรง (ลงท้าย js) → .wasm อยู่โฟลเดอร์เดียวกัน (เบากว่าแบบ .wasm.js ~1 MB)
+  lang: "/ocr", // eng.traineddata.gz (tessdata_fast)
+} as const;
+
+const PSM_SINGLE_LINE = "7";
+const WHITELIST_PERCENT = "0123456789";
+const WHITELIST_DATETIME = "0123456789./:";
+
+const isPercent = (k: CellKey) => k.endsWith("Pct");
+
+export interface OcrWorkerLike {
+  setParameters(p: Record<string, string>): Promise<unknown>;
+  recognize(image: Uint8Array): Promise<{ data: { text: string; confidence: number } }>;
+  terminate(): Promise<unknown>;
+}
+type CreateWorker = (lang: string, oem: number, options: Record<string, unknown>) => Promise<OcrWorkerLike>;
+
+export type OcrErrorCode = "worker_load_failed" | "wasm_unsupported" | "recognize_failed";
+
+/** ข้อผิดพลาดของ OCR: message = รหัสเท่านั้น (ห้ามใส่พาธ/รูป/ค่าที่อ่านได้ และไม่เก็บ cause เดิม) */
+export class OcrEngineError extends Error {
+  constructor(readonly code: OcrErrorCode) {
+    super(code);
+    this.name = "OcrEngineError";
+  }
+}
+
+/** แยกชนิดจากข้อความเดิมโดยไม่ส่งข้อความนั้นต่อ */
+function classifyLoadError(e: unknown): OcrErrorCode {
+  const msg = e instanceof Error ? e.message : typeof e === "string" ? e : "";
+  return typeof WebAssembly === "undefined" || /wasm|webassembly|simd/i.test(msg) ? "wasm_unsupported" : "worker_load_failed";
+}
+
+export interface OcrEngine {
+  readCells(cells: Array<{ key: CellKey; image: PixelImage }>): Promise<CellRead[]>;
+  dispose(): Promise<void>;
+}
+
+/** BMP 24 บิต (ไม่บีบอัด) — Tesseract/Leptonica อ่านได้โดยไม่ต้องใช้ canvas จึงใช้ได้ทั้งเบราว์เซอร์และ Node */
+export function encodeBmp(img: PixelImage): Uint8Array {
+  const { width, height } = img;
+  const rowSize = Math.ceil((width * 3) / 4) * 4;
+  const header = 54;
+  const out = new Uint8Array(header + rowSize * height);
+  const dv = new DataView(out.buffer);
+  out[0] = 0x42; out[1] = 0x4d;
+  dv.setUint32(2, out.length, true);
+  dv.setUint32(10, header, true);
+  dv.setUint32(14, 40, true);
+  dv.setInt32(18, width, true);
+  dv.setInt32(22, height, true);
+  dv.setUint16(26, 1, true);
+  dv.setUint16(28, 24, true);
+  dv.setUint32(34, rowSize * height, true);
+  for (let y = 0; y < height; y++) {
+    const rowStart = header + (height - 1 - y) * rowSize;
+    for (let x = 0; x < width; x++) {
+      const s = (y * width + x) * 4, d = rowStart + x * 3;
+      out[d] = img.data[s + 2]; out[d + 1] = img.data[s + 1]; out[d + 2] = img.data[s];
+    }
+  }
+  return out;
+}
+
+export interface OcrEngineOptions {
+  createWorker?: CreateWorker;
+  /** ใช้ใน Node เท่านั้น (ocr-eval/test:ocr): โฟลเดอร์ไฟล์ภาษาในดิสก์ — Node ใช้ worker/core จาก node_modules เอง */
+  nodeLangDir?: string;
+}
+
+export async function createOcrEngine(opts: OcrEngineOptions = {}): Promise<OcrEngine> {
+  const create = opts.createWorker ?? ((await import("tesseract.js")).createWorker as unknown as CreateWorker);
+  // errorHandler ของ Tesseract: กลืนเงียบ (ข้อความดิบอาจมีพาธ/ค่าที่อ่านได้) — ข้อผิดพลาดจริงมาทาง promise แล้วแปลงเป็น OcrEngineError ด้านล่าง
+  const common = { cacheMethod: "none", logger: () => undefined, errorHandler: () => undefined };
+  // เบราว์เซอร์: OEM 1 = LSTM อย่างเดียว; workerBlobURL:false ให้ new Worker("/ocr/worker.min.js") ตรง ๆ (CSP worker-src 'self' พอ)
+  let worker: OcrWorkerLike;
+  try {
+    worker = await create("eng", 1, opts.nodeLangDir
+      ? { ...common, langPath: opts.nodeLangDir }
+      : { ...common, workerPath: OCR_ASSET_PATHS.worker, corePath: OCR_ASSET_PATHS.core, langPath: OCR_ASSET_PATHS.lang, workerBlobURL: false });
+  } catch (e) {
+    throw new OcrEngineError(classifyLoadError(e));
+  }
+  let whitelist = "";
+  try {
+    await worker.setParameters({ tessedit_pageseg_mode: PSM_SINGLE_LINE, user_defined_dpi: "300" });
+  } catch (e) {
+    await worker.terminate().catch(() => undefined);
+    throw new OcrEngineError(classifyLoadError(e));
+  }
+
+  return {
+    async readCells(cells) {
+      const out: CellRead[] = [];
+      for (const { key, image } of cells) {
+        const wanted = isPercent(key) ? WHITELIST_PERCENT : WHITELIST_DATETIME;
+        if (wanted !== whitelist) {
+          try {
+            await worker.setParameters({ tessedit_pageseg_mode: PSM_SINGLE_LINE, tessedit_char_whitelist: wanted });
+          } catch {
+            throw new OcrEngineError("recognize_failed");
+          }
+          whitelist = wanted;
+        }
+        let data: { text: string; confidence: number };
+        try {
+          ({ data } = await worker.recognize(encodeBmp(image)));
+        } catch {
+          throw new OcrEngineError("recognize_failed");
+        }
+        out.push({ key, text: data.text.trim(), confidence: data.confidence });
+      }
+      return out;
+    },
+    async dispose() {
+      await worker.terminate();
+    },
+  };
+}
