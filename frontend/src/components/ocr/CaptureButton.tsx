@@ -2,12 +2,15 @@
 
 import { Camera, Images } from "lucide-react";
 import { useId, type ChangeEvent, type ReactNode, type Ref } from "react";
-import { buttonClass } from "../ui/Button";
+import { Button, buttonClass } from "../ui/Button";
 
 interface CaptureButtonProps {
   onFile: (file: File) => void;
   disabled?: boolean;
   inputRef?: Ref<HTMLInputElement>;
+  /** มีค่า = ปุ่มถ่ายรูปเปิดกล้องในแอป (มีกรอบเล็ง) แทนกล้องของเครื่อง */
+  onCamera?: () => void;
+  cameraRef?: Ref<HTMLButtonElement>;
 }
 
 interface PickerProps {
@@ -50,17 +53,24 @@ function FilePicker({ onFile, disabled, inputRef, camera, children }: PickerProp
 }
 
 /**
- * ปุ่มรับรูปหน้าจอ 2 ทาง (ไม่ใช้ getUserMedia — ให้ระบบเครื่องจัดการโฟกัส/แฟลชเอง):
- * - ถ่ายรูป: <input type=file capture> เปิดกล้องหลัง
+ * ปุ่มรับรูปหน้าจอ 2 ทาง:
+ * - ถ่ายรูป: กล้องในแอปที่มีกรอบเล็ง; เบราว์เซอร์ที่ไม่รองรับใช้ <input type=file capture> เปิดกล้องของเครื่อง
  * - เลือกจากคลังรูปภาพ: <input type=file> ไม่มี capture (บน iOS ถ้าใส่ capture จะข้ามคลังรูปไปเปิดกล้องเลย)
  */
-export function CaptureButton({ onFile, disabled = false, inputRef }: CaptureButtonProps) {
+export function CaptureButton({ onFile, disabled = false, inputRef, onCamera, cameraRef }: CaptureButtonProps) {
   return (
     <div className="flex flex-col gap-2">
-      <FilePicker onFile={onFile} disabled={disabled} inputRef={inputRef} camera>
-        <Camera aria-hidden size={20} />
-        ถ่ายรูปหน้าจอ
-      </FilePicker>
+      {onCamera ? (
+        <Button ref={cameraRef} variant="secondary" disabled={disabled} onClick={onCamera}>
+          <Camera aria-hidden size={20} />
+          ถ่ายรูปหน้าจอ
+        </Button>
+      ) : (
+        <FilePicker onFile={onFile} disabled={disabled} inputRef={inputRef} camera>
+          <Camera aria-hidden size={20} />
+          ถ่ายรูปหน้าจอ
+        </FilePicker>
+      )}
       <FilePicker onFile={onFile} disabled={disabled} camera={false}>
         <Images aria-hidden size={20} />
         เลือกรูปจากคลังรูปภาพ

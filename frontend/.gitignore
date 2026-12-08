@@ -60,3 +60,6 @@ next-env.d.ts
 labels*.json
 /ocr-samples/
 /scripts/ocr-samples/
+
+# ยกเว้นรูปเดียว: จอเครื่องในหน้าวิธีถ่ายรูป (ไม่มีข้อมูลผู้ป่วย ตัดป้าย/สติกเกอร์ และไม่มี EXIF)
+!/public/guide/screen.jpg

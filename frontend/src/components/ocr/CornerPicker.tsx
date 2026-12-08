@@ -18,6 +18,8 @@ interface CornerPickerProps {
   initial: Quad;
   /** true = ระบบเดากรอบให้ · false = เดาไม่ได้/ไม่สมเหตุสมผล ใช้กรอบเริ่มต้น */
   guessed: boolean;
+  /** true = รูปจากกล้องในแอป มุมเริ่มต้นคือกรอบเล็ง */
+  aimed?: boolean;
   onConfirm: (corners: Quad) => void;
   onCancel: () => void;
 }
@@ -25,7 +27,7 @@ interface CornerPickerProps {
 const clone = (q: Quad): Quad => q.map((p) => ({ ...p })) as Quad;
 
 /** วางกรอบ 4 มุมรอบหน้าจอ: ลากได้ / แตะมุมแล้วกดลูกศร / โฟกัสมุมแล้วใช้ปุ่มลูกศรบนคีย์บอร์ด — ผู้ใช้เห็นกรอบและกด "ใช้กรอบนี้" เสมอก่อนอ่าน */
-export function CornerPicker({ image, initial, guessed, onConfirm, onCancel }: CornerPickerProps) {
+export function CornerPicker({ image, initial, guessed, aimed = false, onConfirm, onCancel }: CornerPickerProps) {
   const [quad, setQuad] = useState<Quad>(() => clone(initial));
   const [active, setActive] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -117,7 +119,7 @@ export function CornerPicker({ image, initial, guessed, onConfirm, onCancel }: C
     <div className="flex flex-col gap-4">
       <p className="flex items-start gap-2 rounded-control bg-primary-soft px-3.5 py-2.5">
         <Info aria-hidden size={18} className="mt-1 shrink-0 text-primary" />
-        <span>{guessed ? "ระบบเดากรอบหน้าจอให้แล้ว ถ้าตรงขอบจอกด \"ใช้กรอบนี้\" ถ้าไม่ตรงลากมุมแก้ก่อน" : "ลากมุมให้ตรงขอบจอ (ระบบเดากรอบจากรูปนี้ไม่ได้)"}</span>
+        <span>{guessed ? "ระบบเดากรอบหน้าจอให้แล้ว ถ้าตรงขอบจอกด \"ใช้กรอบนี้\" ถ้าไม่ตรงลากมุมแก้ก่อน" : aimed ? "วางมุมตามกรอบเล็งให้แล้ว ถ้าไม่ตรงขอบจอ ลากมุมแก้ก่อน" : "ลากมุมให้ตรงขอบจอ (ระบบเดากรอบจากรูปนี้ไม่ได้)"}</span>
       </p>
 
       <div ref={wrapRef} className="relative mx-auto w-full max-w-xl touch-none select-none overflow-hidden rounded-control border border-border bg-muted" style={{ aspectRatio: `${image.width} / ${image.height}` }}>
