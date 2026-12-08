@@ -3,13 +3,16 @@
 import { ChevronDown } from "lucide-react";
 import Link from "next/link";
 import { useEffect, type ReactNode } from "react";
+import { CATEGORIES } from "@/components/help/categories";
+import { LessonCard } from "@/components/help/LessonCard";
+import { LESSONS } from "@/components/help/tourLessons";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { isAdmin } from "@/lib/roles";
 import { useSession } from "@/lib/sessionContext";
 import { EXPIRY_WARN_DAYS, LOW_BELOW, REPLACE_BELOW } from "@/lib/status";
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, TEMP_PASSWORD_TTL_HOURS } from "@/server/admin/policy";
 
-// เนื้อหาเขียนใหม่จากหัวข้อของ guide.html (9858529) ให้ตรงหน้าจอปัจจุบัน · ไม่มีภาพหน้าจอจริง (กันข้อมูลจริงหลุดใน repo public)
+// เนื้อหาเขียนใหม่จากหัวข้อของ guide.html (9858529) ให้ตรงหน้าจอปัจจุบัน · ภาพสอนใช้งานมาจากโหมดจำลองเท่านั้น (กันข้อมูลจริงหลุดใน repo public)
 
 interface Topic {
   id: string;
@@ -209,15 +212,15 @@ function openFromHash() {
   const id = decodeURIComponent(window.location.hash.slice(1));
   if (!id) return;
   const el = document.getElementById(id);
-  if (el instanceof HTMLDetailsElement) {
-    el.open = true;
-    el.scrollIntoView?.({ block: "start" });
-  }
+  if (!el) return;
+  if (el instanceof HTMLDetailsElement) el.open = true;
+  el.scrollIntoView?.({ block: "start" });
 }
 
 export default function HelpPage() {
   const { user } = useSession();
-  const topics = TOPICS.filter((t) => !t.adminOnly || isAdmin(user.role));
+  const admin = isAdmin(user.role);
+  const categories = CATEGORIES.filter((c) => admin || !c.adminOnly);
 
   useEffect(() => {
     openFromHash();
@@ -228,28 +231,37 @@ export default function HelpPage() {
   return (
     <>
       <h1 className="text-2xl">คู่มือและช่วยเหลือ</h1>
-      <nav aria-label="หัวข้อคู่มือ">
-        <ul className="flex flex-wrap gap-2">
-          {topics.map((t) => (
-            <li key={t.id}>
-              <a href={`#${t.id}`} className="inline-flex min-h-11 items-center rounded-full border border-input bg-card px-4 text-sm font-semibold text-primary">
-                {t.title}
+      <nav aria-label="หมวดคู่มือ">
+        <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {categories.map((c) => (
+            <li key={c.id}>
+              <a href={`#${c.id}`} className="flex min-h-11 items-center justify-center rounded-control border border-input bg-card px-3 text-center text-sm font-semibold text-primary">
+                {c.title}
               </a>
             </li>
           ))}
         </ul>
       </nav>
-      <div className="flex flex-col gap-3">
-        {topics.map((t) => (
-          <details key={t.id} id={t.id} className="group scroll-mt-4 rounded-card border border-border bg-card">
-            <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 py-2 text-lg font-semibold [&::-webkit-details-marker]:hidden">
-              {t.title}
-              <ChevronDown aria-hidden size={20} className="shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none" />
-            </summary>
-            <div className="flex flex-col gap-3 border-t border-border p-4">{t.body}</div>
-          </details>
-        ))}
-      </div>
+      {categories.map((c) => (
+        <section key={c.id} id={c.id} aria-labelledby={`${c.id}-title`} className="flex scroll-mt-4 flex-col gap-3">
+          <div className="border-b-2 border-primary pb-1">
+            <h2 id={`${c.id}-title`} className="text-xl">{c.title}</h2>
+            <p className="text-sm text-muted-foreground">{c.where}</p>
+          </div>
+          {LESSONS.filter((l) => c.lessons.includes(l.id)).map((l) => (
+            <LessonCard key={l.id} lesson={l} />
+          ))}
+          {TOPICS.filter((t) => c.topics.includes(t.id) && (admin || !t.adminOnly)).map((t) => (
+            <details key={t.id} id={t.id} className="group scroll-mt-4 rounded-card border border-border bg-card">
+              <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 py-2 font-semibold [&::-webkit-details-marker]:hidden">
+                {t.title}
+                <ChevronDown aria-hidden size={20} className="shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none" />
+              </summary>
+              <div className="flex flex-col gap-3 border-t border-border p-4">{t.body}</div>
+            </details>
+          ))}
+        </section>
+      ))}
     </>
   );
 }
