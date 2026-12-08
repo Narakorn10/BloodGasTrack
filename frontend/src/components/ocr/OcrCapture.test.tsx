@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Quad } from "@/lib/ocr/homography";
 import type { OcrOutcome } from "@/lib/ocr/pipeline";
 import { createImage } from "@/lib/ocr/pixels";
+import { browserCamera } from "@/lib/ocr/camera";
 import { OcrCapture, UNSUPPORTED_MESSAGE, type OcrCaptureDeps } from "./OcrCapture";
 
 const img = createImage(400, 300, [150, 205, 240]);
@@ -26,6 +27,7 @@ function setup(over: Partial<OcrCaptureDeps> = {}) {
     guess: vi.fn(() => goodGuess),
     run: vi.fn(async (): Promise<OcrOutcome> => ({ ok: true, cells, evidence })),
     isSupported: () => true,
+    camera: browserCamera,
     ...over,
   };
   const view = render(<OcrCapture onRead={onRead} deps={deps} />);

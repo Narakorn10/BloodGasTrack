@@ -71,7 +71,7 @@ async function newPage(opts: { blockWorker?: boolean; wasm404?: boolean } = {}) 
 async function readPhoto(page: any, bytes: Uint8Array, tag: string) {
   await page.goto(`${BASE}/dashboard/record`);
   await page.waitForSelector("text=ถ่ายรูปหน้าจอ");
-  await page.setInputFiles('input[type="file"][capture]', { name: "synthetic.jpg", mimeType: "image/jpeg", buffer: Buffer.from(bytes) });
+  await page.setInputFiles('section input[type="file"]:not([capture])', { name: "synthetic.jpg", mimeType: "image/jpeg", buffer: Buffer.from(bytes) });
   await page.waitForSelector('button:has-text("ใช้กรอบนี้")');
   const guessedMsg = await page.locator("text=/ระบบเดากรอบหน้าจอให้แล้ว|ลากมุมให้ตรงขอบจอ/").first().textContent();
   await shot(page, `${tag}-1-picker`);
@@ -155,7 +155,7 @@ async function readPhoto(page: any, bytes: Uint8Array, tag: string) {
   const { page, ctx } = await newPage({ blockWorker: true });
   await page.goto(`${BASE}/dashboard/record`);
   await page.waitForSelector("text=ถ่ายรูปหน้าจอ");
-  await page.setInputFiles('input[type="file"][capture]', { name: "synthetic.jpg", mimeType: "image/jpeg", buffer: Buffer.from(photos.landscape) });
+  await page.setInputFiles('section input[type="file"]:not([capture])', { name: "synthetic.jpg", mimeType: "image/jpeg", buffer: Buffer.from(photos.landscape) });
   await page.click('button:has-text("ใช้กรอบนี้")');
   await page.waitForSelector('[role="dialog"]', { state: "detached", timeout: 45000 });
   const msg = (await page.locator('[role="alert"]').first().textContent()) ?? "";
@@ -173,7 +173,7 @@ async function readPhoto(page: any, bytes: Uint8Array, tag: string) {
   const { page, ctx } = await newPage({ wasm404: true });
   await page.goto(`${BASE}/dashboard/record`);
   await page.waitForSelector("text=ถ่ายรูปหน้าจอ");
-  await page.setInputFiles('input[type="file"][capture]', { name: "synthetic.jpg", mimeType: "image/jpeg", buffer: Buffer.from(photos.landscape) });
+  await page.setInputFiles('section input[type="file"]:not([capture])', { name: "synthetic.jpg", mimeType: "image/jpeg", buffer: Buffer.from(photos.landscape) });
   await page.click('button:has-text("ใช้กรอบนี้")');
   await page.waitForSelector('[role="dialog"]', { state: "detached", timeout: 60000 });
   const msg = (await page.locator('[role="alert"]').first().textContent()) ?? "";
@@ -187,7 +187,7 @@ async function readPhoto(page: any, bytes: Uint8Array, tag: string) {
   const { page, ctx } = await newPage();
   await page.goto(`${BASE}/dashboard/record`);
   await page.waitForSelector("text=ถ่ายรูปหน้าจอ");
-  await page.setInputFiles('input[type="file"][capture]', { name: "synthetic.jpg", mimeType: "image/jpeg", buffer: Buffer.from(photos.landscape) });
+  await page.setInputFiles('section input[type="file"]:not([capture])', { name: "synthetic.jpg", mimeType: "image/jpeg", buffer: Buffer.from(photos.landscape) });
   await page.waitForSelector('button:has-text("ใช้กรอบนี้")');
   const outside: string[] = [];
   for (let i = 0; i < 25; i++) {

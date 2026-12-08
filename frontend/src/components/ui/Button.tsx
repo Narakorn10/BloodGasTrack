@@ -1,6 +1,6 @@
 import { Loader2 } from "lucide-react";
 import Link from "next/link";
-import type { AnchorHTMLAttributes, ButtonHTMLAttributes } from "react";
+import type { AnchorHTMLAttributes, ComponentPropsWithRef } from "react";
 import { cn } from "@/lib/utils";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
@@ -21,7 +21,7 @@ export function buttonClass(variant: Variant = "primary", block = false, classNa
   );
 }
 
-interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+interface ButtonProps extends ComponentPropsWithRef<"button"> {
   variant?: Variant;
   /** กำลังทำงาน: ล็อกปุ่ม (กันกดซ้ำ) และแสดงข้อความ loadingText */
   loading?: boolean;
