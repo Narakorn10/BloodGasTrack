@@ -175,5 +175,15 @@ export function mockPost(action: string, payload: Payload): ApiResponse {
     }
     
 
+    // หน้าตั้งค่าของแอดมิน (อ่านอย่างเดียว) — ชื่อสมมติทั้งหมด ใช้ตอน dev และถ่ายภาพสอนใช้งาน
+    if (action === 'adminListUsers') {
+      const user = (id: number, username: string, fullName: string, role: string, wards: string[]) =>
+        ({ id, username, fullName, role, ward: wards[0] ?? "", wards, company: "", active: true, passwordStatus: "ok", lastLoginAt: null });
+      return { success: true, users: [user(1, "admin", "ผู้ดูแลทดสอบ", "admin", []), user(2, "nurse.a", "พยาบาลทดสอบ หนึ่ง", "user", ["หอทดสอบ A"])] };
+    }
+    if (action === 'adminListWards') {
+      return { success: true, wards: ["หอทดสอบ A", "หอทดสอบ B", "หอทดสอบ C"].map((name, i) => ({ id: i + 1, name, active: true, wardUserCount: 1, technicianCount: 0, lastRecordAt: null })) };
+    }
+
   return { success: false, message: "No Mock Data for: " + action };
 }
