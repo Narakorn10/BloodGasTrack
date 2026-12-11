@@ -66,3 +66,8 @@ labels*.json
 
 # ภาพสอนใช้งาน: หน้าจอแอปโหมดจำลอง (ข้อมูลสมมติ) สร้างโดย scripts/make-tour.mts
 !/public/guide/tour/*.png
+
+# ไอคอนแอปตอนติดตั้งลงหน้าจอโฮม (วาดจากโค้ด ไม่ใช่รูปถ่าย)
+!/public/icons/icon-192.png
+!/public/icons/icon-512.png
+!/src/app/apple-icon.png
