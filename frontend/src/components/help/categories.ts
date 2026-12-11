@@ -11,7 +11,7 @@ export interface Category {
 
 export const CATEGORIES: Category[] = [
   { id: "cat-overview", title: "ภาพรวม", where: "แท็บ “ภาพรวม” — ดูว่าน้ำยาเหลือเท่าไร", topics: ["overview", "status-badges"], lessons: ["overview"] },
-  { id: "cat-record", title: "บันทึก", where: "แท็บ “บันทึก” — กรอกเองหรือถ่ายรูปจอเครื่อง", topics: ["shift-record", "new-pack", "review-sheet"], lessons: ["record", "photo"] },
+  { id: "cat-record", title: "บันทึก", where: "แท็บ “บันทึก” — กรอกเองหรือถ่ายรูปจอเครื่อง", topics: ["shift-record", "photo-tips", "new-pack", "review-sheet"], lessons: ["record", "photo"] },
   { id: "cat-history", title: "ประวัติ", where: "แท็บ “ประวัติ” — ดูย้อนหลังและส่งออกไฟล์", topics: [], lessons: ["history"] },
   { id: "cat-account", title: "บัญชีและรหัสผ่าน", where: "หน้าเข้าสู่ระบบ และ ตั้งค่า › บัญชีของฉัน", topics: ["login", "change-password", "forgot-password"], lessons: [] },
   { id: "cat-technician", title: "สำหรับช่าง", where: "แท็บ “รายงานช่าง”", topics: ["technician"], lessons: [] },

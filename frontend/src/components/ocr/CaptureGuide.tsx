@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
 import { Button } from "../ui/Button";
 
 export const GUIDE_STEPS = [
-  { title: "เล็งจอให้พอดีกรอบ", points: ["เปิดหน้า Cartridge Status", "ถือตรง เลี่ยงแสงสะท้อน", "กด “ถ่าย”"] },
+  { title: "เล็งจอให้พอดีกรอบ", points: ["เปิดหน้า Cartridge Status", "ต้องเห็นขอบจอครบทั้ง 4 มุม", "ถือตรง เลี่ยงแสงสะท้อน", "กด “ถ่าย”"] },
   { title: "ลากมุมให้ตรงจอ", points: ["ให้ตรงทั้ง 4 มุม (คลาดนิดเดียวอาจอ่านผิด)", "กด “ใช้กรอบนี้”"] },
   { title: "ตรวจค่าแล้วบันทึก", points: ["เทียบกับจอทุกช่อง ผิดให้แก้", "อ่านไม่ได้และเลข Lot ให้ตรวจ/กรอกเอง", "กด “ตรวจและบันทึก” → ติ๊ก → ยืนยัน"] },
 ] as const;
