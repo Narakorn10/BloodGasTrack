@@ -3,6 +3,7 @@
 import { Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { MaintenanceCard } from "@/components/MaintenanceCard";
 import { recordHref, StatusCard } from "@/components/StatusCard";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Toast } from "@/components/ui/Toast";
@@ -80,6 +81,8 @@ export default function DashboardPage() {
         <h1 className="text-2xl">ภาพรวมหอ</h1>
         {user.wards.length > 1 ? <WardSwitcher wards={user.wards} value={ward} onChange={onWardChange} /> : <p className="text-lg font-semibold">{ward}</p>}
       </div>
+
+      <MaintenanceCard />
 
       {state === "loading" && (
         <p role="status" className="flex items-center gap-2 text-muted-foreground">

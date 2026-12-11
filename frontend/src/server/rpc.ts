@@ -6,6 +6,8 @@ import { getWardsForUser } from "./actions/wards";
 import { getLastRecordForUser, getWardDataBatchForUser, saveRecordForUser } from "./actions/records";
 import { getLogsForUser } from "./actions/logs";
 import { saveServiceReportForUser } from "./actions/service";
+import { getMaintenanceWeekForUser } from "./actions/maintenance";
+import { adminListMaintenanceSchedule, adminSetMaintenanceSchedule } from "./admin/maintenance";
 import { logoutSession } from "./actions/logout";
 import { changePasswordForUser } from "./actions/change-password";
 import { adminCreateWard, adminListWards, adminRenameWard, adminSetWardActive } from "./admin/wards";
@@ -17,7 +19,8 @@ type Handler = (db: Db, user: SessionUser, body: Record<string, unknown>) => Pro
 // action ที่ต้องล็อกอิน (authActions ใน Code.js:362 + logout ที่ระบบใหม่เพิ่ม)
 const AUTH_ACTIONS = new Set(["saveRecord", "saveServiceReport", "getLogs", "getLastRecord", "getWardDataBatch", "getWards", "logout", "changePassword",
   "adminListUsers", "adminCreateUser", "adminUpdateUser", "adminSetUserActive", "adminResetPassword",
-  "adminListWards", "adminCreateWard", "adminRenameWard", "adminSetWardActive"]);
+  "adminListWards", "adminCreateWard", "adminRenameWard", "adminSetWardActive",
+  "getMaintenanceWeek", "adminListMaintenanceSchedule", "adminSetMaintenanceSchedule"]);
 
 // session ที่ต้องเปลี่ยนรหัสก่อน (รหัสชั่วคราว) เรียกได้แค่ action เหล่านี้
 const ALLOWED_WHEN_MUST_CHANGE = new Set(["changePassword", "logout"]);
@@ -42,6 +45,9 @@ const handlers: Record<string, Handler> = {
   adminCreateWard: (db, user, body) => adminCreateWard(db, user, body),
   adminRenameWard: (db, user, body) => adminRenameWard(db, user, body),
   adminSetWardActive: (db, user, body) => adminSetWardActive(db, user, body),
+  getMaintenanceWeek: (db, user) => getMaintenanceWeekForUser(db, user),
+  adminListMaintenanceSchedule: (db, user) => adminListMaintenanceSchedule(db, user),
+  adminSetMaintenanceSchedule: (db, user, body) => adminSetMaintenanceSchedule(db, user, body),
 };
 
 const fail = (message: string): Result => ({ success: false, message });
