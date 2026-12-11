@@ -37,7 +37,7 @@ export const LESSONS: Lesson[] = [
     title: "บันทึกด้วยการถ่ายรูป",
     steps: [
       { shot: "photo-start", text: "กด “ถ่ายรูปหน้าจอ”" },
-      { shot: "photo-aim", text: "เล็งจอให้พอดีกรอบ แล้วกด “ถ่าย”" },
+      { shot: "photo-aim", text: "ให้เห็นขอบจอครบ 4 มุมพอดีกรอบ แล้วกด “ถ่าย”" },
       { shot: "photo-corners", text: "ลากมุมให้ตรงจอ แล้วกด “ใช้กรอบนี้”" },
       { shot: "photo-values", text: "เทียบกับจอเครื่องทุกช่อง ผิดหรืออ่านไม่ได้ให้พิมพ์แก้" },
       { shot: "photo-tick", text: "ติ๊ก “ตรวจแล้ว” ให้ครบ จึงยืนยันได้" },
