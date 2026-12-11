@@ -18,6 +18,7 @@ const EXPECTED_TABLES = [
   "line_pending",
   "line_webhook_events",
   "login_attempts",
+  "maintenance_schedule",
   "reagent_status",
   "sessions",
   "user_wards",
@@ -52,7 +53,7 @@ async function publicTables(d: PGlite): Promise<string[]> {
 }
 
 describe("P1: สร้างสคีมาได้ และมีตารางครบ", () => {
-  it("รัน 0001 + 0002 + 0003 แล้วมีตารางครบ 14 ตาราง ไม่เกิน", async () => {
+  it("รัน migration ทุกไฟล์แล้วมีตารางครบ 15 ตาราง ไม่เกิน", async () => {
     expect(await publicTables(db)).toEqual(EXPECTED_TABLES);
   });
 });
@@ -298,7 +299,7 @@ describe("line_pending: ต้องตั้ง consumed_at ก่อนสร�
 });
 
 describe("ไฟล์ migration ไม่มีรหัสผ่านหรือความลับ", () => {
-  for (const file of ["0001_init.sql", "0001_init_rollback.sql", "0002_user_wards.sql", "0002_user_wards_rollback.sql", "0003_settings.sql", "0003_settings_rollback.sql", "0004_prehash.sql", "0004_prehash_rollback.sql"]) {
+  for (const file of ["0001_init.sql", "0001_init_rollback.sql", "0002_user_wards.sql", "0002_user_wards_rollback.sql", "0003_settings.sql", "0003_settings_rollback.sql", "0004_prehash.sql", "0004_prehash_rollback.sql", "0006_maintenance_schedule.sql", "0006_maintenance_schedule_rollback.sql"]) {
     it(`${file} ไม่มีรหัสผ่าน แฮชรหัส หรือ connection string`, () => {
       const text = readMigration(file);
       expect(text).not.toMatch(/PASSWORD\s+'/i); // CREATE ROLE ... PASSWORD '...'
@@ -314,6 +315,7 @@ describe("ไฟล์ migration ไม่มีรหัสผ่านหร�
 describe("ไฟล์ย้อนกลับ (rollback)", () => {
   it("ลบตารางครบและ role แอป แล้วรันซ้ำได้ ไม่ error", async () => {
     expect((await publicTables(db)).length).toBe(EXPECTED_TABLES.length);
+    await applyMigration(db, "0006_maintenance_schedule_rollback.sql");
     await applyMigration(db, "0004_prehash_rollback.sql");
     await applyMigration(db, "0003_settings_rollback.sql");
     await applyMigration(db, "0002_user_wards_rollback.sql");
@@ -321,6 +323,7 @@ describe("ไฟล์ย้อนกลับ (rollback)", () => {
     expect(await publicTables(db)).toEqual([]);
     const role = await db.query("SELECT 1 FROM pg_roles WHERE rolname = 'bgt_app'");
     expect(role.rows).toHaveLength(0);
+    await applyMigration(db, "0006_maintenance_schedule_rollback.sql");
     await applyMigration(db, "0004_prehash_rollback.sql");
     await applyMigration(db, "0003_settings_rollback.sql"); // รันซ้ำ (บนฐานว่าง)
     await applyMigration(db, "0002_user_wards_rollback.sql");
@@ -329,6 +332,7 @@ describe("ไฟล์ย้อนกลับ (rollback)", () => {
   });
 
   it("ย้อนกลับแล้วรัน 0001_init.sql ใหม่ได้ (วนซ้อมได้) และบนฐานว่างก็ย้อนกลับได้โดยไม่ error", async () => {
+    await applyMigration(db, "0006_maintenance_schedule_rollback.sql");
     await applyMigration(db, "0004_prehash_rollback.sql");
     await applyMigration(db, "0003_settings_rollback.sql");
     await applyMigration(db, "0002_user_wards_rollback.sql");
@@ -337,9 +341,11 @@ describe("ไฟล์ย้อนกลับ (rollback)", () => {
     await applyMigration(db, "0002_user_wards.sql");
     await applyMigration(db, "0003_settings.sql");
     await applyMigration(db, "0004_prehash.sql");
+    await applyMigration(db, "0006_maintenance_schedule.sql");
     expect(await publicTables(db)).toEqual(EXPECTED_TABLES);
     const empty = newEmptyDb();
     try {
+      await applyMigration(empty, "0006_maintenance_schedule_rollback.sql");
       await applyMigration(empty, "0004_prehash_rollback.sql");
       await applyMigration(empty, "0003_settings_rollback.sql");
       await applyMigration(empty, "0002_user_wards_rollback.sql");
@@ -397,7 +403,7 @@ describe("0002: user_wards (ช่างดูแลหลายหอ)", () => 
     const d = await newDbAt0001();
     try {
       await applyMigration(d, "0002_user_wards.sql");
-      expect(await publicTables(d)).toEqual(EXPECTED_TABLES.filter((t) => t !== "admin_audit"));
+      expect(await publicTables(d)).toEqual(EXPECTED_TABLES.filter((t) => t !== "admin_audit" && t !== "maintenance_schedule"));
     } finally {
       await d.close();
     }

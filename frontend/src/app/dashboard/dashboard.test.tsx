@@ -8,6 +8,8 @@ const replace = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace, push: replace }), usePathname: () => "/dashboard" }));
 const post = vi.fn();
 vi.mock("@/lib/api", () => ({ api: { post: (...a: unknown[]) => post(...a) } }));
+// การ์ดตารางบำรุงรักษาเรียก API ของตัวเอง มีเทสต์แยก (MaintenanceCard.test.tsx)
+vi.mock("@/components/MaintenanceCard", () => ({ MaintenanceCard: () => null }));
 import DashboardPage from "./page";
 
 const record = (ward: string) => ({

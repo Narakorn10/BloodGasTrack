@@ -181,6 +181,14 @@ export function mockPost(action: string, payload: Payload): ApiResponse {
         ({ id, username, fullName, role, ward: wards[0] ?? "", wards, company: "", active: true, passwordStatus: "ok", lastLoginAt: null });
       return { success: true, users: [user(1, "admin", "ผู้ดูแลทดสอบ", "admin", []), user(2, "nurse.a", "พยาบาลทดสอบ หนึ่ง", "user", ["หอทดสอบ A"])] };
     }
+    if (action === 'getMaintenanceWeek') {
+      const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
+      const weekday = new Date(`${today}T00:00:00Z`).getUTCDay() || 7;
+      return { success: true, today, days: [{ date: today, weekday, wards: [{ ward: "หอทดสอบ A", status: "due" }, { ward: "หอทดสอบ B", status: "done" }] }] };
+    }
+    if (action === 'adminListMaintenanceSchedule') {
+      return { success: true, wards: [{ id: 1, name: "หอทดสอบ A", weekdays: [1, 4] }, { id: 2, name: "หอทดสอบ B", weekdays: [2] }, { id: 3, name: "หอทดสอบ C", weekdays: [] }] };
+    }
     if (action === 'adminListWards') {
       return { success: true, wards: ["หอทดสอบ A", "หอทดสอบ B", "หอทดสอบ C"].map((name, i) => ({ id: i + 1, name, active: true, wardUserCount: 1, technicianCount: 0, lastRecordAt: null })) };
     }

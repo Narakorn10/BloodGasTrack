@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, CircleUser, HelpCircle, Hospital, Users, type LucideIcon } from "lucide-react";
+import { CalendarCheck, ChevronRight, CircleUser, HelpCircle, Hospital, Users, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { isAdmin } from "@/lib/roles";
 import { useSession } from "@/lib/sessionContext";
@@ -17,6 +17,7 @@ const ITEMS: Item[] = [
   { href: "/dashboard/settings/account", title: "บัญชีของฉัน", desc: "ดูข้อมูลบัญชีและเปลี่ยนรหัสผ่าน", icon: CircleUser },
   { href: "/dashboard/settings/users", title: "จัดการผู้ใช้", desc: "เพิ่มผู้ใช้ แก้บทบาท รีเซ็ตรหัสผ่าน ปิดใช้งาน", icon: Users, adminOnly: true },
   { href: "/dashboard/settings/wards", title: "จัดการหอ", desc: "เพิ่มหอ เปลี่ยนชื่อ ปิดหอที่ไม่ใช้แล้ว", icon: Hospital, adminOnly: true },
+  { href: "/dashboard/settings/maintenance", title: "ตารางบำรุงรักษา", desc: "กำหนดว่าวันไหนต้องบำรุงรักษาที่หอไหน", icon: CalendarCheck, adminOnly: true },
   { href: "/dashboard/help", title: "คู่มือและช่วยเหลือ", desc: "วิธีใช้งานทีละขั้น", icon: HelpCircle },
 ];
 

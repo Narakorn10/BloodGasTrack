@@ -53,6 +53,7 @@ const EXACT: Record<string, string> = {
   "Ward name contains invalid characters": "ชื่อหอมีอักขระที่ใช้ไม่ได้",
   "Ward name already exists": "มีหอชื่อนี้ที่เปิดอยู่แล้ว",
   "Ward has active users": "ปิดหอนี้ไม่ได้ เพราะยังมีผู้ใช้หอที่ใช้งานอยู่",
+  "Invalid weekdays": "วันที่เลือกไม่ถูกต้อง",
   "Ward is closed": "หอนี้ถูกปิดอยู่ เปิดหอกลับก่อนจึงจะเปลี่ยนชื่อได้",
 };
 
