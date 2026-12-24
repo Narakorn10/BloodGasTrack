@@ -53,8 +53,21 @@ const EXACT: Record<string, string> = {
   "Ward name contains invalid characters": "ชื่อหอมีอักขระที่ใช้ไม่ได้",
   "Ward name already exists": "มีหอชื่อนี้ที่เปิดอยู่แล้ว",
   "Ward has active users": "ปิดหอนี้ไม่ได้ เพราะยังมีผู้ใช้หอที่ใช้งานอยู่",
+  "Invalid warn days": "กรอกจำนวนวันเป็นเลขเต็ม 1–90",
   "Invalid weekdays": "วันที่เลือกไม่ถูกต้อง",
   "Ward is closed": "หอนี้ถูกปิดอยู่ เปิดหอกลับก่อนจึงจะเปลี่ยนชื่อได้",
+
+  // แจ้งเตือนผ่านไลน์บอท
+  "Line group not linked": "หอนี้ยังไม่ได้ใส่ Group ID ของกลุ่มไลน์",
+  "Invalid line group id": "Group ID ไม่ถูกต้อง (ขึ้นต้นด้วย C ตามด้วยตัวอักษร a-f/ตัวเลข 32 ตัว)",
+  "Line group already used": "Group ID นี้ถูกใช้กับหออื่นอยู่แล้ว",
+  "Invalid setting value": "ค่าที่ตั้งไม่ถูกต้อง กรุณาตรวจตัวเลขอีกครั้ง",
+  "Line is not configured": "เซิร์ฟเวอร์ยังไม่ได้ตั้งค่าบอทไลน์ (ต้องตั้ง LINE_CHANNEL_ACCESS_TOKEN)",
+  "Invalid subscription": "เครื่องนี้ลงทะเบียนรับแจ้งเตือนไม่ได้ ลองเปิดใหม่อีกครั้ง",
+  "Push not enabled": "เครื่องนี้ยังไม่ได้เปิดรับแจ้งเตือนของหอนี้",
+  "Push is not configured": "เซิร์ฟเวอร์ยังไม่ได้ตั้งกุญแจแจ้งเตือน",
+  "Push send failed": "ส่งแจ้งเตือนไม่สำเร็จ ลองอีกครั้ง",
+  "Line send failed": "ส่งข้อความไปไลน์ไม่สำเร็จ ลองอีกครั้งภายหลัง หรือตรวจว่าบอทยังอยู่ในกลุ่ม",
 };
 
 /** ข้อกำหนดรหัสผ่านใหม่ (ตัวเลขมาจาก server/admin/policy.ts ที่เดียว) */

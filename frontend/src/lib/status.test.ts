@@ -42,3 +42,11 @@ describe("reagentStatus", () => {
   it("ระดับที่แย่กว่าชนะ: % ใกล้หมด + หมดอายุใน 3 วัน = ต้องเปลี่ยน", () =>
     expect(reagentStatus(20, "2026-12-03", NOW).level).toBe("replace"));
 });
+
+describe("จำนวนวันเตือนที่ตั้งเอง", () => {
+  // NOW = 2026-11-30 (เวลาไทย)
+  it("ตั้ง 14 วัน: วันที่ 14 ต้องเปลี่ยน วันที่ 15 ยังปกติ", () => {
+    expect(reagentStatus(90, "2026-12-14", NOW, 14)).toMatchObject({ level: "replace", reason: "หมดอายุใน 14 วัน" });
+    expect(reagentStatus(90, "2026-12-15", NOW, 14).level).toBe("ok");
+  });
+});

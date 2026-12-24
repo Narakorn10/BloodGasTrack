@@ -13,6 +13,7 @@ import { takeFlash } from "@/lib/flash";
 import { thaiError } from "@/lib/messages";
 import { useSession } from "@/lib/sessionContext";
 import type { BloodGasRecord } from "@/lib/types";
+import type { ExpiryWarnDays } from "@/lib/expiryWarn";
 
 const WARD_KEY = "bgt_ward";
 
@@ -33,7 +34,7 @@ export default function DashboardPage() {
   const [ward, setWard] = useState(() => initialWard(user.wards));
   const [flash, setFlash] = useState<string | null>(() => takeFlash());
   const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<{ key: string; record: BloodGasRecord | null; error: string } | null>(null);
+  const [result, setResult] = useState<{ key: string; record: BloodGasRecord | null; error: string; warnDays?: ExpiryWarnDays } | null>(null);
   const key = `${ward}#${attempt}`;
 
   useEffect(() => {
@@ -47,7 +48,7 @@ export default function DashboardPage() {
       if (stale) return;
       setResult(
         res.success
-          ? { key, record: (res.record as BloodGasRecord | null) ?? null, error: "" }
+          ? { key, record: (res.record as BloodGasRecord | null) ?? null, error: "", warnDays: res.warnDays as ExpiryWarnDays | undefined }
           : { key, record: null, error: thaiError(res.message) },
       );
     });
@@ -100,7 +101,7 @@ export default function DashboardPage() {
       )}
       {state === "ready" && (
         <>
-          <StatusCard record={record} ward={ward} />
+          <StatusCard record={record} ward={ward} warnDays={result?.warnDays} />
           {record && (
             <ButtonLink href={recordHref(ward)} block>
               บันทึกสถานะใหม่

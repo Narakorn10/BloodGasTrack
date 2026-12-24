@@ -1,5 +1,6 @@
 // คำบรรยายของ "สอนใช้งาน" — ภาพและตำแหน่งจุดชี้สร้างโดย scripts/make-tour.mts (id ต้องตรงกัน)
-import { EXPIRY_WARN_DAYS, LOW_BELOW, REPLACE_BELOW } from "@/lib/status";
+import { DEFAULT_WARN_DAYS, type ExpiryWarnDays } from "@/lib/expiryWarn";
+import { LOW_BELOW, REPLACE_BELOW } from "@/lib/status";
 import shots from "./tourShots.json";
 
 export type ShotId = keyof typeof shots;
@@ -10,14 +11,14 @@ export interface Lesson {
   steps: { shot: ShotId; text: string }[];
 }
 
-export const LESSONS: Lesson[] = [
+export const buildLessons = (days: ExpiryWarnDays): Lesson[] => [
   {
     id: "overview",
     title: "ดูภาพรวมและป้ายสถานะ",
     steps: [
       { shot: "overview-ward", text: "ดูแลหลายหอ ให้เลือกหอก่อน" },
       { shot: "overview-card", text: "การ์ดบอก % ที่เหลือ วันหมดอายุ และ Lot" },
-      { shot: "overview-badge", text: `ใกล้หมด = ต่ำกว่า ${LOW_BELOW}% · ต้องเปลี่ยน = ต่ำกว่า ${REPLACE_BELOW}% หรือหมดอายุใน ${EXPIRY_WARN_DAYS} วัน` },
+      { shot: "overview-badge", text: `ใกล้หมด = ต่ำกว่า ${LOW_BELOW}% · ต้องเปลี่ยน = ต่ำกว่า ${REPLACE_BELOW}% หรือใกล้หมดอายุ (Reagent ${days.reagent} · Wash ${days.wash} · QC ${days.qc} วัน)` },
       { shot: "overview-new", text: "จะบันทึกใหม่ กด “บันทึกสถานะใหม่”" },
     ],
   },
@@ -69,3 +70,5 @@ export const LESSONS: Lesson[] = [
     ],
   },
 ];
+
+export const LESSONS = buildLessons(DEFAULT_WARN_DAYS);

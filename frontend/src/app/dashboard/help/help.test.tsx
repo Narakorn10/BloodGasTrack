@@ -55,13 +55,13 @@ describe("คู่มือและช่วยเหลือ", () => {
     await waitFor(() => expect((document.getElementById("forgot-password") as HTMLDetailsElement).open).toBe(true));
   });
 
-  it("ตัวเลขนโยบายมาจากโค้ดจริง (รหัส 4–128, รหัสชั่วคราว 24 ชม., เกณฑ์สถานะ 30/10/7)", () => {
+  it("ตัวเลขนโยบายมาจากโค้ดจริง (รหัส 4–128, รหัสชั่วคราว 24 ชม., เกณฑ์สถานะ 30/10 และวันเตือนหมดอายุ 7/7/7)", () => {
     renderAs("ward");
     const text = document.body.textContent ?? "";
     expect(text).toContain("ยาว 4–128 ตัวอักษร");
     expect(text).toContain("24 ชั่วโมง");
     expect(text).toContain("น้อยกว่า 30%");
-    expect(text).toContain("น้อยกว่า 10% หรือหมดอายุภายใน 7 วัน");
+    expect(text).toContain("น้อยกว่า 10% หรือใกล้หมดอายุ ภายใน Reagent 7 · Wash 7 · QC 7 วัน");
   });
 
   it("ไม่มีรูปภาพ และไม่ใช้ HTML ดิบ", () => {
