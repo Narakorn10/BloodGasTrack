@@ -1,4 +1,4 @@
-// เกณฑ์สถานะน้ำยา (เจ้าของยืนยัน 2026-11-29): ใกล้หมด < 30% · ต้องเปลี่ยน < 10% หรือหมดอายุภายใน 7 วัน
+// เกณฑ์สถานะน้ำยา (เจ้าของยืนยัน 2026-11-29): ใกล้หมด < 30% · ต้องเปลี่ยน < 10% หรือหมดอายุภายในจำนวนวันที่ตั้ง (ค่าเริ่มต้น lib/expiryWarn.ts)
 import { bangkokDay } from "./format";
 
 export type StatusLevel = "ok" | "low" | "replace" | "unknown";
@@ -11,7 +11,6 @@ export interface ReagentStatus {
 
 export const LOW_BELOW = 30;
 export const REPLACE_BELOW = 10;
-export const EXPIRY_WARN_DAYS = 7;
 
 const DAY_MS = 86_400_000;
 
@@ -27,7 +26,7 @@ export function daysUntil(expiry: string, now: Date): number | null {
 const LABEL: Record<StatusLevel, string> = { ok: "ปกติ", low: "ใกล้หมด", replace: "ต้องเปลี่ยน", unknown: "ไม่มีข้อมูล" };
 const RANK: Record<StatusLevel, number> = { unknown: 0, ok: 1, low: 2, replace: 3 };
 
-export function reagentStatus(percent: number | null, expiry: string, now: Date = new Date()): ReagentStatus {
+export function reagentStatus(percent: number | null, expiry: string, now: Date = new Date(), warnDays = 7): ReagentStatus {
   if (percent === null) return { level: "unknown", label: LABEL.unknown, reason: "" };
 
   let level: StatusLevel = "ok";
@@ -43,7 +42,7 @@ export function reagentStatus(percent: number | null, expiry: string, now: Date 
   else if (percent < LOW_BELOW) raise("low", `เหลือน้อยกว่า ${LOW_BELOW}%`);
 
   const days = daysUntil(expiry, now);
-  if (days !== null && days <= EXPIRY_WARN_DAYS) {
+  if (days !== null && days <= warnDays) {
     raise("replace", days < 0 ? "หมดอายุแล้ว" : days === 0 ? "หมดอายุวันนี้" : `หมดอายุใน ${days} วัน`);
   }
   return { level, label: LABEL[level], reason };

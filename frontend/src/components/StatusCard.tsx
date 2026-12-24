@@ -1,3 +1,4 @@
+import { DEFAULT_WARN_DAYS, type ExpiryWarnDays } from "@/lib/expiryWarn";
 import { formatDateTime, formatDay } from "@/lib/format";
 import { reagentStatus } from "@/lib/status";
 import type { BloodGasRecord } from "@/lib/types";
@@ -17,9 +18,11 @@ interface StatusCardProps {
   ward: string;
   /** ใช้ในเทสต์เพื่อกำหนดเวลาปัจจุบัน */
   now?: Date;
+  /** จำนวนวันเตือนก่อนหมดอายุที่ผู้ดูแลตั้ง */
+  warnDays?: ExpiryWarnDays;
 }
 
-export function StatusCard({ record, ward, now }: StatusCardProps) {
+export function StatusCard({ record, ward, now, warnDays = DEFAULT_WARN_DAYS }: StatusCardProps) {
   if (!record) {
     return (
       <section className="flex flex-col items-start gap-4 rounded-card border border-border bg-card p-5">
@@ -38,7 +41,7 @@ export function StatusCard({ record, ward, now }: StatusCardProps) {
       <div className="flex flex-col gap-3">
         {ROWS.map((r) => {
           const pct = record[r.pct];
-          const status = reagentStatus(pct, record[r.expiry], now);
+          const status = reagentStatus(pct, record[r.expiry], now, warnDays[r.pct]);
           return (
             <div key={r.name} role="group" aria-label={r.name} className="flex flex-col gap-3 rounded-card border border-border bg-card p-4">
               <div className="flex items-center justify-between gap-3">

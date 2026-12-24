@@ -2,14 +2,15 @@
 
 import { ChevronDown } from "lucide-react";
 import Link from "next/link";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, type ReactNode, useMemo } from "react";
 import { CATEGORIES } from "@/components/help/categories";
 import { LessonCard } from "@/components/help/LessonCard";
-import { LESSONS } from "@/components/help/tourLessons";
+import { buildLessons } from "@/components/help/tourLessons";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { isAdmin } from "@/lib/roles";
 import { useSession } from "@/lib/sessionContext";
-import { EXPIRY_WARN_DAYS, LOW_BELOW, REPLACE_BELOW } from "@/lib/status";
+import { useExpiryWarnDays } from "@/lib/useExpiryWarnDays";
+import { LOW_BELOW, REPLACE_BELOW } from "@/lib/status";
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, TEMP_PASSWORD_TTL_HOURS } from "@/server/admin/policy";
 
 // เนื้อหาเขียนใหม่จากหัวข้อของ guide.html (9858529) ให้ตรงหน้าจอปัจจุบัน · ภาพสอนใช้งานมาจากโหมดจำลองเท่านั้น (กันข้อมูลจริงหลุดใน repo public)
@@ -69,7 +70,7 @@ const TOPICS: Topic[] = [
         <ul className="flex flex-col gap-3">
           <li className="flex flex-wrap items-center gap-3"><StatusBadge level="ok" label="ปกติ" /> เหลือตั้งแต่ {LOW_BELOW}% ขึ้นไป และยังไม่ใกล้หมดอายุ</li>
           <li className="flex flex-wrap items-center gap-3"><StatusBadge level="low" label="ใกล้หมด" /> เหลือน้อยกว่า {LOW_BELOW}% ควรเตรียมแพ็กใหม่</li>
-          <li className="flex flex-wrap items-center gap-3"><StatusBadge level="replace" label="ต้องเปลี่ยน" /> เหลือน้อยกว่า {REPLACE_BELOW}% หรือหมดอายุภายใน {EXPIRY_WARN_DAYS} วัน (รวมที่หมดอายุแล้ว)</li>
+          <li className="flex flex-wrap items-center gap-3"><StatusBadge level="replace" label="ต้องเปลี่ยน" /> เหลือน้อยกว่า {REPLACE_BELOW}% หรือใกล้หมดอายุ <ExpiryDaysText /> (รวมที่หมดอายุแล้ว)</li>
           <li className="flex flex-wrap items-center gap-3"><StatusBadge level="unknown" label="ไม่มีข้อมูล" /> ยังไม่มีค่าที่บันทึกไว้</li>
         </ul>
         <Note>ถ้าทั้งปริมาณและวันหมดอายุเข้าเงื่อนไข ระบบแสดงสถานะที่รุนแรงกว่า</Note>
@@ -224,6 +225,11 @@ const TOPICS: Topic[] = [
 ];
 
 /** เปิดหัวข้อที่ลิงก์ตรงมา (/dashboard/help#change-password) และเลื่อนไปที่หัวข้อนั้น */
+function ExpiryDaysText() {
+  const d = useExpiryWarnDays();
+  return <>ภายใน Reagent {d.reagent} · Wash {d.wash} · QC {d.qc} วัน</>;
+}
+
 function openFromHash() {
   const id = decodeURIComponent(window.location.hash.slice(1));
   if (!id) return;
@@ -235,6 +241,8 @@ function openFromHash() {
 
 export default function HelpPage() {
   const { user } = useSession();
+  const warnDays = useExpiryWarnDays();
+  const lessons = useMemo(() => buildLessons(warnDays), [warnDays]);
   const admin = isAdmin(user.role);
   const categories = CATEGORIES.filter((c) => admin || !c.adminOnly);
 
@@ -264,7 +272,7 @@ export default function HelpPage() {
             <h2 id={`${c.id}-title`} className="text-xl">{c.title}</h2>
             <p className="text-sm text-muted-foreground">{c.where}</p>
           </div>
-          {LESSONS.filter((l) => c.lessons.includes(l.id)).map((l) => (
+          {lessons.filter((l) => c.lessons.includes(l.id)).map((l) => (
             <LessonCard key={l.id} lesson={l} />
           ))}
           {TOPICS.filter((t) => c.topics.includes(t.id) && (admin || !t.adminOnly)).map((t) => (

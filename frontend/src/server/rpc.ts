@@ -8,6 +8,8 @@ import { getLogsForUser } from "./actions/logs";
 import { saveServiceReportForUser } from "./actions/service";
 import { getMaintenanceWeekForUser } from "./actions/maintenance";
 import { adminListMaintenanceSchedule, adminSetMaintenanceSchedule } from "./admin/maintenance";
+import { getExpiryWarnDaysForUser, getWarnDaysOrDefault } from "./actions/expiry-warn";
+import { adminSetExpiryWarnDays } from "./admin/expiry-warn";
 import { logoutSession } from "./actions/logout";
 import { changePasswordForUser } from "./actions/change-password";
 import { adminCreateWard, adminListWards, adminRenameWard, adminSetWardActive } from "./admin/wards";
@@ -20,7 +22,8 @@ type Handler = (db: Db, user: SessionUser, body: Record<string, unknown>) => Pro
 const AUTH_ACTIONS = new Set(["saveRecord", "saveServiceReport", "getLogs", "getLastRecord", "getWardDataBatch", "getWards", "logout", "changePassword",
   "adminListUsers", "adminCreateUser", "adminUpdateUser", "adminSetUserActive", "adminResetPassword",
   "adminListWards", "adminCreateWard", "adminRenameWard", "adminSetWardActive",
-  "getMaintenanceWeek", "adminListMaintenanceSchedule", "adminSetMaintenanceSchedule"]);
+  "getMaintenanceWeek", "adminListMaintenanceSchedule", "adminSetMaintenanceSchedule",
+  "getExpiryWarnDays", "adminSetExpiryWarnDays"]);
 
 // session ที่ต้องเปลี่ยนรหัสก่อน (รหัสชั่วคราว) เรียกได้แค่ action เหล่านี้
 const ALLOWED_WHEN_MUST_CHANGE = new Set(["changePassword", "logout"]);
@@ -29,7 +32,10 @@ const ALLOWED_WHEN_MUST_CHANGE = new Set(["changePassword", "logout"]);
 const handlers: Record<string, Handler> = {
   getWards: (_db, user) => Promise.resolve(getWardsForUser(user)),
   getLastRecord: (db, user, body) => getLastRecordForUser(db, user, body.ward),
-  getWardDataBatch: (db, user, body) => getWardDataBatchForUser(db, user, body.ward),
+  getWardDataBatch: async (db, user, body) => {
+    const res = await getWardDataBatchForUser(db, user, body.ward);
+    return res.success ? { ...res, warnDays: await getWarnDaysOrDefault(db, user) } : res;
+  },
   getLogs: (db, user, body) => getLogsForUser(db, user, body),
   saveRecord: (db, user, body) => saveRecordForUser(db, user, body.data),
   saveServiceReport: (db, user, body) => saveServiceReportForUser(db, user, body.data),
@@ -48,6 +54,8 @@ const handlers: Record<string, Handler> = {
   getMaintenanceWeek: (db, user) => getMaintenanceWeekForUser(db, user),
   adminListMaintenanceSchedule: (db, user) => adminListMaintenanceSchedule(db, user),
   adminSetMaintenanceSchedule: (db, user, body) => adminSetMaintenanceSchedule(db, user, body),
+  getExpiryWarnDays: (db, user) => getExpiryWarnDaysForUser(db, user),
+  adminSetExpiryWarnDays: (db, user, body) => adminSetExpiryWarnDays(db, user, body),
 };
 
 const fail = (message: string): Result => ({ success: false, message });

@@ -53,3 +53,20 @@ describe("StatusCard", () => {
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
 });
+
+describe("จำนวนวันเตือนก่อนหมดอายุรายน้ำยา", () => {
+  const soon = { ...base, reagent: 90, wash: 90, qc: 90, reagentExpiry: "2026-12-10", washExpiry: "2026-12-10", qcExpiry: "2026-12-10" };
+
+  it("ค่าเริ่มต้น 7 วันทุกตัว: เหลือ 10 วันยังปกติ เหลือ 7 วันต้องเปลี่ยน", () => {
+    render(<StatusCard record={{ ...soon, qcExpiry: "2026-12-07" }} ward="หอทดสอบ A" now={NOW} />);
+    expect(within(row("QC")).getByText("หมดอายุใน 7 วัน")).toBeTruthy();
+    expect(within(row("Reagent")).getByText("ปกติ")).toBeTruthy();
+    expect(within(row("Wash")).getByText("ปกติ")).toBeTruthy();
+  });
+
+  it("ใช้ค่าที่ส่งเข้ามา", () => {
+    render(<StatusCard record={soon} ward="หอทดสอบ A" now={NOW} warnDays={{ reagent: 30, wash: 7, qc: 7 }} />);
+    expect(within(row("Reagent")).getByText("หมดอายุใน 10 วัน")).toBeTruthy();
+    expect(within(row("QC")).getByText("ปกติ")).toBeTruthy();
+  });
+});

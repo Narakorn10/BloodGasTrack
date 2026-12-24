@@ -189,6 +189,9 @@ export function mockPost(action: string, payload: Payload): ApiResponse {
     if (action === 'adminListMaintenanceSchedule') {
       return { success: true, wards: [{ id: 1, name: "หอทดสอบ A", weekdays: [1, 4] }, { id: 2, name: "หอทดสอบ B", weekdays: [2] }, { id: 3, name: "หอทดสอบ C", weekdays: [] }] };
     }
+    if (action === 'getExpiryWarnDays') {
+      return { success: true, days: { reagent: 7, wash: 7, qc: 7 }, updatedBy: "", updatedAt: "" };
+    }
     if (action === 'adminListWards') {
       return { success: true, wards: ["หอทดสอบ A", "หอทดสอบ B", "หอทดสอบ C"].map((name, i) => ({ id: i + 1, name, active: true, wardUserCount: 1, technicianCount: 0, lastRecordAt: null })) };
     }
