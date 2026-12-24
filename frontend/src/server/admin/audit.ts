@@ -1,6 +1,6 @@
 import type { Queryable } from "@/server/db";
 
-// ต้องตรงกับ CHECK ของ admin_audit.action ใน 0003_settings.sql (เทสต์ audit.test.ts ตรวจให้)
+// ต้องตรงกับ CHECK ของ admin_audit.action ใน 0003_settings.sql (ขยายใน 0005_line_notify.sql) (เทสต์ audit.test.ts ตรวจให้)
 export const ADMIN_AUDIT_ACTIONS = [
   "user_create",
   "user_update",
@@ -12,6 +12,9 @@ export const ADMIN_AUDIT_ACTIONS = [
   "ward_close",
   "ward_reopen",
   "self_change_password",
+  "line_settings_update",
+  "line_group_set",
+  "line_unlink",
 ] as const;
 export type AdminAuditAction = (typeof ADMIN_AUDIT_ACTIONS)[number];
 

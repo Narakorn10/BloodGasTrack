@@ -13,6 +13,8 @@ import { adminSetExpiryWarnDays } from "./admin/expiry-warn";
 import { logoutSession } from "./actions/logout";
 import { changePasswordForUser } from "./actions/change-password";
 import { adminCreateWard, adminListWards, adminRenameWard, adminSetWardActive } from "./admin/wards";
+import { adminGetLineSettings, adminSendLineTest, adminSetLineGroup, adminUnlinkLineGroup, adminUpdateLineSettings } from "./admin/line";
+import { getPushState, removePushSubscription, savePushSubscription, sendPushTest } from "./notify/subscriptions";
 import { adminCreateUser, adminListUsers, adminResetPassword, adminSetUserActive, adminUpdateUser } from "./admin/users";
 
 type Result = Record<string, unknown>;
@@ -23,7 +25,9 @@ const AUTH_ACTIONS = new Set(["saveRecord", "saveServiceReport", "getLogs", "get
   "adminListUsers", "adminCreateUser", "adminUpdateUser", "adminSetUserActive", "adminResetPassword",
   "adminListWards", "adminCreateWard", "adminRenameWard", "adminSetWardActive",
   "getMaintenanceWeek", "adminListMaintenanceSchedule", "adminSetMaintenanceSchedule",
-  "getExpiryWarnDays", "adminSetExpiryWarnDays"]);
+  "getExpiryWarnDays", "adminSetExpiryWarnDays",
+  "adminGetLineSettings", "adminUpdateLineSettings", "adminSetLineGroup", "adminUnlinkLineGroup", "adminSendLineTest",
+  "getPushState", "savePushSubscription", "removePushSubscription", "sendPushTest"]);
 
 // session ที่ต้องเปลี่ยนรหัสก่อน (รหัสชั่วคราว) เรียกได้แค่ action เหล่านี้
 const ALLOWED_WHEN_MUST_CHANGE = new Set(["changePassword", "logout"]);
@@ -56,6 +60,15 @@ const handlers: Record<string, Handler> = {
   adminSetMaintenanceSchedule: (db, user, body) => adminSetMaintenanceSchedule(db, user, body),
   getExpiryWarnDays: (db, user) => getExpiryWarnDaysForUser(db, user),
   adminSetExpiryWarnDays: (db, user, body) => adminSetExpiryWarnDays(db, user, body),
+  adminGetLineSettings: (db, user) => adminGetLineSettings(db, user),
+  adminUpdateLineSettings: (db, user, body) => adminUpdateLineSettings(db, user, body),
+  adminSetLineGroup: (db, user, body) => adminSetLineGroup(db, user, body),
+  adminUnlinkLineGroup: (db, user, body) => adminUnlinkLineGroup(db, user, body),
+  adminSendLineTest: (db, user, body) => adminSendLineTest(db, user, body),
+  getPushState: (db, user, body) => getPushState(db, user, body),
+  savePushSubscription: (db, user, body) => savePushSubscription(db, user, body),
+  removePushSubscription: (db, user, body) => removePushSubscription(db, user, body),
+  sendPushTest: (db, user, body) => sendPushTest(db, user, body),
 };
 
 const fail = (message: string): Result => ({ success: false, message });

@@ -192,6 +192,9 @@ export function mockPost(action: string, payload: Payload): ApiResponse {
     if (action === 'getExpiryWarnDays') {
       return { success: true, days: { reagent: 7, wash: 7, qc: 7 }, updatedBy: "", updatedAt: "" };
     }
+    if (action === 'getPushState') {
+      return { success: true, publicKey: "", wards: [] };
+    }
     if (action === 'adminListWards') {
       return { success: true, wards: ["หอทดสอบ A", "หอทดสอบ B", "หอทดสอบ C"].map((name, i) => ({ id: i + 1, name, active: true, wardUserCount: 1, technicianCount: 0, lastRecordAt: null })) };
     }
