@@ -36,19 +36,19 @@ const pwa = (answer: "sent" | "gone" = "sent") => {
   return { sender: { push }, push };
 };
 const linkLine = (expiry = true, low = true) =>
-  pg.query("INSERT INTO ward_line_settings (ward_id, line_group_id, linked_at, enabled, notify_expiry, notify_low) VALUES ($1,$2,now(),true,$3,$4)", [ward, GROUP, expiry, low]);
+  pg.query("INSERT INTO line_lab_group (group_id, linked_at, enabled, notify_expiry, notify_low) VALUES ($1,now(),true,$2,$3)", [GROUP, expiry, low]);
 const subscribe = () =>
   pg.query("INSERT INTO push_subscriptions (endpoint, p256dh, auth, ward_id, user_id) VALUES ('https://fcm.googleapis.com/x','pppppppp','aaaaaaaa',$1,$2)", [ward, user]);
 const texts = (push: ReturnType<typeof line>["push"]) => push.mock.calls.map((c) => c[1]);
 
 describe("รอบ 08:00", () => {
-  it("สรุปข้อความเดียวต่อหอต่อวัน: หมดอายุตามค่าในเมนู และ % ต่ำกว่า 30", async () => {
+  it("สรุปข้อความเดียวต่อวัน: หมดอายุตามค่าในเมนู และ % ต่ำกว่า 30", async () => {
     await linkLine();
     await seedStatus(db, ward, { reagent_pct: 80, wash_pct: 29, qc_pct: 30, reagent_expiry: "2026-12-17", wash_expiry: "2026-12-18", qc_expiry: "2027-06-01" });
     const l = line();
     await runDaily(db, { line: l.sender, push: null }, NOW);
     await runDaily(db, { line: l.sender, push: null }, NOW);
-    expect(texts(l.push)).toEqual(["⚠️ สรุปน้ำยา — ICU\n• Reagent หมดอายุอีก 7 วัน (17 ธ.ค. 2569)\n• Wash เหลือ 29%"]);
+    expect(texts(l.push)).toEqual(["⚠️ สรุปน้ำยา\nICU\n• Reagent หมดอายุอีก 7 วัน (17 ธ.ค. 2569)\n• Wash เหลือ 29%"]);
     await runDaily(db, { line: l.sender, push: null }, NEXT);
     expect(l.push).toHaveBeenCalledTimes(2);
   });
@@ -59,7 +59,7 @@ describe("รอบ 08:00", () => {
     const l = line();
     const run = (at: Date) => runDaily(db, { line: l.sender, push: null }, at);
     await run(NOW);
-    expect(texts(l.push).map((t) => t.split("\n")[0])).toEqual(["⚠️ สรุปน้ำยา — ICU", "🔴 QC หมดอายุอีก 7 วัน — ICU"]);
+    expect(texts(l.push).map((t) => t.split("\n")[0])).toEqual(["⚠️ สรุปน้ำยา", "🔴 QC ใกล้หมดอายุ"]);
     await run(NEXT);
     expect(texts(l.push).filter((t) => t.startsWith("🔴"))).toHaveLength(1);
     await pg.query("UPDATE reagent_status SET qc_expiry = '2026-12-12'");
@@ -73,7 +73,7 @@ describe("รอบ 08:00", () => {
     await seedStatus(db, ward, { qc_expiry: "2026-12-20" });
     const l = line();
     await runDaily(db, { line: l.sender, push: null }, NOW);
-    expect(texts(l.push).map((t) => t.split("\n")[0])).toEqual(["⚠️ สรุปน้ำยา — ICU"]);
+    expect(texts(l.push).map((t) => t.split("\n")[0])).toEqual(["⚠️ สรุปน้ำยา"]);
   });
 
   it("ส่งทั้งสองช่องทาง กันซ้ำแยกกัน: LINE ล่มไม่กระทบ push และรอบหน้าลองใหม่", async () => {
@@ -120,6 +120,33 @@ describe("รอบ 08:00", () => {
   });
 });
 
+describe("กลุ่ม Lab รับรวมทุกหอ", () => {
+  it("สองหอ = สรุปข้อความเดียว และข้อความ QC เดียว · หอที่เพิ่งถึง 7 วันทีหลังได้ข้อความเฉพาะของตัวเอง", async () => {
+    await linkLine();
+    const or = await seedWard(db, "OR");
+    await seedStatus(db, ward, { qc_expiry: "2026-12-15" });
+    await seedStatus(db, or, { wash_pct: 20, qc_expiry: "2026-12-18" });
+    const l = line();
+    await runDaily(db, { line: l.sender, push: null }, NOW);
+    expect(texts(l.push)).toEqual([
+      "⚠️ สรุปน้ำยา\nICU\n• QC หมดอายุอีก 5 วัน (15 ธ.ค. 2569)\nOR\n• Wash เหลือ 20%",
+      "🔴 QC ใกล้หมดอายุ\n• ICU: หมดอายุอีก 5 วัน (15 ธ.ค. 2569)\nกรุณาเตรียมขวดใหม่",
+    ]);
+    l.push.mockClear();
+    await runDaily(db, { line: l.sender, push: null }, NEXT);
+    expect(texts(l.push)[1]).toBe("🔴 QC ใกล้หมดอายุ\n• OR: หมดอายุอีก 7 วัน (18 ธ.ค. 2569)\nกรุณาเตรียมขวดใหม่");
+  });
+
+  it("ยังไม่เปิดใช้ = ไม่ส่ง", async () => {
+    await linkLine();
+    await pg.query("UPDATE line_lab_group SET enabled = false");
+    await seedStatus(db, ward, { wash_pct: 5 });
+    const l = line();
+    await runDaily(db, { line: l.sender, push: null }, NOW);
+    expect(l.push).not.toHaveBeenCalled();
+  });
+});
+
 describe("รอบ 12:00", () => {
   const NOON = new Date("2026-12-10T05:00:00.000Z"); // พฤหัสบดี
   const schedule = () =>
@@ -131,7 +158,7 @@ describe("รอบ 12:00", () => {
     const l = line();
     await runMaintenance(db, { line: l.sender, push: null }, NOON);
     await runMaintenance(db, { line: l.sender, push: null }, NOON);
-    expect(texts(l.push)).toEqual(["🔧 วันนี้มีนัดบำรุงรักษา — ICU\nกรุณาทำ Deprotein / Conditioning แล้วบันทึกในระบบ"]);
+    expect(texts(l.push)).toEqual(["🔧 วันนี้มีนัดบำรุงรักษา\n• ICU\nกรุณาทำ Deprotein / Conditioning แล้วบันทึกในระบบ"]);
   });
 
   it("ทำแล้ว หรือไม่มีนัด = ไม่ส่ง", async () => {

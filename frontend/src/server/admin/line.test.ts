@@ -8,7 +8,7 @@ import { LineSendError, type LineSender } from "../line/client";
 import { asApp, failure, applyMigration, newDbAt0003, readMigration } from "@/test/pglite";
 import { newServerDb } from "@/test/pglite-db";
 import { seedUser, seedWard } from "@/test/seed";
-import { adminGetLineSettings, adminSendLineTest, adminSetLineGroup, adminUnlinkLineGroup, adminUpdateLineSettings } from "./line";
+import { adminGetLineSettings, adminSendLineTest, adminUnlinkLineGroup, adminUpdateLineSettings, adminUseDetectedLineGroup } from "./line";
 
 let pg: PGlite;
 let db: Db;
@@ -33,17 +33,23 @@ async function actor(username: string, role: "admin" | "technician" | "ward" = "
 // รูปแบบ group id จริงของ LINE: C + เลขฐาน 16 จำนวน 32 ตัว (ค่าสมมติ)
 const gid = (n: number) => `C${String(n).padStart(32, "0")}`;
 const SETTINGS = { enabled: false, notifyExpiry: true, notifyLow: true };
-const update = (a: Actor, wardId: number, o: Record<string, unknown> = {}, requestId = rid()) => adminUpdateLineSettings(db, a.user, { wardId, ...SETTINGS, ...o, requestId });
-async function linked(wardId = icu, group = gid(1)) {
-  await pg.query("INSERT INTO ward_line_settings (ward_id, line_group_id, linked_at, enabled) VALUES ($1,$2,now(),true) ON CONFLICT (ward_id) DO UPDATE SET line_group_id = $2", [wardId, group]);
-}
-const row = async (wardId = icu) => (await pg.query("SELECT * FROM ward_line_settings WHERE ward_id = $1", [wardId])).rows[0] as Record<string, unknown> | undefined;
-const audits = async () => (await pg.query("SELECT action, target_ward_id, changes FROM admin_audit ORDER BY occurred_at, id")).rows as Array<{ action: string; target_ward_id: number; changes: unknown }>;
+const update = (a: Actor, o: Record<string, unknown> = {}, requestId = rid()) => adminUpdateLineSettings(db, a.user, { ...SETTINGS, ...o, requestId });
+const use = (a: Actor, hint: unknown) => adminUseDetectedLineGroup(db, a.user, { hint, requestId: rid() });
+const unlink = (a: Actor) => adminUnlinkLineGroup(db, a.user, { requestId: rid() });
+const detect = (group = gid(1)) =>
+  pg.query("INSERT INTO line_lab_group (id, detected_group_id, detected_at) VALUES (1,$1,now()) ON CONFLICT (id) DO UPDATE SET detected_group_id = $1, detected_at = now()", [group]);
+const linked = async (group = gid(1)) => {
+  await detect(group);
+  await pg.query("UPDATE line_lab_group SET group_id = $1, linked_at = now(), enabled = true", [group]);
+};
+const wardRow = (wardId: number, group: string) => pg.query("INSERT INTO ward_line_settings (ward_id, line_group_id) VALUES ($1,$2)", [wardId, group]);
+const row = async () => (await pg.query("SELECT * FROM line_lab_group")).rows[0] as Record<string, unknown> | undefined;
+const audits = async () => (await pg.query("SELECT action, target_ward_id, changes FROM admin_audit ORDER BY occurred_at, id")).rows as Array<{ action: string; changes: unknown }>;
 function fake(fail = false) {
   const push = vi.fn<LineSender["push"]>(async () => {
     if (fail) throw new LineSendError(500);
   });
-  return { sender: { push, reply: vi.fn() } as unknown as LineSender, push };
+  return { sender: { push } as LineSender, push };
 }
 
 describe("สิทธิ์: เฉพาะแอดมินทุก action", () => {
@@ -51,10 +57,10 @@ describe("สิทธิ์: เฉพาะแอดมินทุก action"
     const a = await actor(`u-${role}`, role);
     const bodies: Record<string, Record<string, unknown>> = {
       adminGetLineSettings: {},
-      adminUpdateLineSettings: { wardId: icu, ...SETTINGS, requestId: rid() },
-      adminSetLineGroup: { wardId: icu, groupId: gid(1), requestId: rid() },
-      adminUnlinkLineGroup: { wardId: icu, requestId: rid() },
-      adminSendLineTest: { wardId: icu },
+      adminUpdateLineSettings: { ...SETTINGS, requestId: rid() },
+      adminUseDetectedLineGroup: { hint: "0001", requestId: rid() },
+      adminUnlinkLineGroup: { requestId: rid() },
+      adminSendLineTest: {},
     };
     for (const [action, body] of Object.entries(bodies)) expect(await dispatch(db, { action, sessionToken: a.token, ...body })).toEqual({ success: false, message: "Forbidden" });
     expect(await row()).toBeUndefined();
@@ -65,160 +71,114 @@ describe("สิทธิ์: เฉพาะแอดมินทุก action"
 });
 
 describe("adminGetLineSettings", () => {
-  it("หอที่ยังไม่เคยตั้ง → ค่าเริ่มต้น · ไม่ส่ง group id ออกไป · ไม่รวมหอที่ปิด", async () => {
+  it("ยังไม่เคยตั้ง → ค่าเริ่มต้น", async () => {
     const a = await actor("admin1");
-    const closed = await seedWard(db, "เก่า");
-    await pg.query("UPDATE wards SET deleted_at = now() WHERE id = $1", [closed]);
-    await linked(icu, gid(0xabcd));
-    vi.stubEnv("CRON_SECRET", "ค่าลับสมมติ");
     const r = await adminGetLineSettings(db, a.user);
-    expect(r.wards).toHaveLength(1);
-    expect(r.wards[0]).toMatchObject({ wardId: icu, name: "ICU", linked: true, enabled: true, notifyExpiry: true, notifyLow: true });
-    expect(r.configured).toEqual({ push: false, cron: true });
+    expect(r.group).toEqual({ linked: false, groupHint: null, ...SETTINGS, detected: null });
+  });
+  it("ไม่ส่ง group id เต็มหรือค่าลับ · กลุ่มที่พบแต่ยังไม่ผูกแสดงแค่ท้าย 4 ตัว", async () => {
+    const a = await actor("admin1");
+    await linked(gid(0xabcd));
+    await detect(gid(1234));
+    vi.stubEnv("CRON_SECRET", "ค่าลับสมมติ");
+    vi.stubEnv("LINE_CHANNEL_SECRET", "ค่าลับสมมติ2");
+    const r = await adminGetLineSettings(db, a.user);
+    expect(r.group).toMatchObject({ linked: true, groupHint: gid(0xabcd).slice(-4), enabled: true, detected: { hint: "1234" } });
+    expect(r.configured).toEqual({ push: false, cron: true, webhook: true });
     expect(JSON.stringify(r)).not.toContain(gid(0xabcd));
-    expect(r.wards[0].groupHint).toBe(gid(0xabcd).slice(-4)); // ท้าย 4 ตัวเท่านั้น
-    expect(JSON.stringify(r)).not.toContain("ค่าลับสมมติ");
+    expect(JSON.stringify(r)).not.toContain(gid(1234));
+    expect(JSON.stringify(r)).not.toContain("ค่าลับ");
   });
 });
 
 describe("adminUpdateLineSettings", () => {
-  it("เปิดการแจ้งเตือนก่อนผูกกลุ่มไม่ได้", async () => {
+  it("เปิดก่อนผูกกลุ่มไม่ได้", async () => {
     const a = await actor("admin1");
-    await expect(update(a, icu, { enabled: true })).rejects.toThrow("Line group not linked");
+    await expect(update(a, { enabled: true })).rejects.toThrow("Line group not linked");
     expect(await row()).toBeUndefined();
   });
-
-  it("บันทึกค่า (ยังไม่ผูก ปิดไว้) แล้วเปิดได้เมื่อผูกแล้ว · audit เก็บเฉพาะที่เปลี่ยน", async () => {
+  it("บันทึกค่า แล้ว audit เก็บเฉพาะที่เปลี่ยน", async () => {
     const a = await actor("admin1");
-    await update(a, icu, { notifyLow: false });
-    expect(await row()).toMatchObject({ enabled: false, notify_low: false, line_group_id: null });
     await linked();
-    await update(a, icu, { enabled: true, notifyLow: false, notifyExpiry: false });
-    expect(await row()).toMatchObject({ enabled: true, notify_expiry: false, updated_by_user_id: a.id });
-    const log = await audits();
-    expect(log.map((x) => x.action)).toEqual(["line_settings_update", "line_settings_update"]);
-    expect(log[0].changes).toEqual([{ field: "notifyLow", before: true, after: false }]);
-    expect(log[1].changes).toEqual([{ field: "enabled", before: false, after: true }, { field: "notifyExpiry", before: true, after: false }]);
+    await update(a, { enabled: true, notifyLow: false });
+    expect(await row()).toMatchObject({ enabled: true, notify_low: false, updated_by_user_id: a.id });
+    expect((await audits())[0].changes).toEqual([{ field: "notifyLow", before: true, after: false }]);
   });
-
-  it.each([
-    [{ enabled: "yes" }], [{ notifyLow: 1 }], [{ notifyExpiry: null }],
-  ])("ค่าไม่ถูกต้อง %j → Invalid setting value", async (bad) => {
+  it.each([[{ enabled: "yes" }], [{ notifyLow: 1 }], [{ notifyExpiry: null }]])("ค่าไม่ถูกต้อง %j", async (bad) => {
     const a = await actor("admin1");
-    await expect(update(a, icu, bad)).rejects.toThrow("Invalid setting value");
+    await expect(update(a, bad)).rejects.toThrow("Invalid setting value");
     expect(await row()).toBeUndefined();
   });
-
-  it("wardId ผิด/หอปิด/หอไม่มี → ปฏิเสธ", async () => {
-    const a = await actor("admin1");
-    await expect(update(a, 0)).rejects.toThrow("Invalid wardId");
-    await expect(update(a, 9999)).rejects.toThrow("Ward not found");
-    await pg.query("UPDATE wards SET deleted_at = now() WHERE id = $1", [icu]);
-    await expect(update(a, icu)).rejects.toThrow("Ward not found");
-  });
-
-  it("requestId เดิม → alreadyDone ไม่เขียนซ้ำ · requestId ผิดรูป → ปฏิเสธ", async () => {
+  it("requestId เดิม → alreadyDone · ผิดรูป → ปฏิเสธ", async () => {
     const a = await actor("admin1");
     const id = rid();
-    await update(a, icu, { notifyLow: false }, id);
-    expect(await update(a, icu, { notifyLow: false }, id)).toEqual({ success: true, alreadyDone: true });
+    await update(a, { notifyLow: false }, id);
+    expect(await update(a, { notifyLow: false }, id)).toEqual({ success: true, alreadyDone: true });
     expect(await audits()).toHaveLength(1);
-    await expect(update(a, icu, {}, "not-uuid")).rejects.toThrow("Invalid requestId");
+    await expect(update(a, {}, "not-uuid")).rejects.toThrow("Invalid requestId");
   });
 });
 
-describe("adminSetLineGroup", () => {
-  const set = (a: Actor, wardId: number, groupId: unknown, requestId = rid()) => adminSetLineGroup(db, a.user, { wardId, groupId, requestId });
-
-  it("ใส่ Group ID: บันทึก, ปิดการแจ้งเตือนไว้ก่อน, ลง audit โดยไม่มี id ในบันทึก", async () => {
+describe("ผูก/เลิกผูกกลุ่ม", () => {
+  it("ใช้กลุ่มที่พบ: ผูก ปิดไว้ก่อน audit ไม่มี id", async () => {
     const a = await actor("admin1");
-    await set(a, icu, `  ${gid(7)} `);
-    expect(await row()).toMatchObject({ line_group_id: gid(7), enabled: false, updated_by_user_id: a.id });
-    const log = await audits();
-    expect(log).toEqual([{ action: "line_group_set", target_ward_id: icu, changes: [{ field: "linked", before: false, after: true }] }]);
-    expect(JSON.stringify(log)).not.toContain(gid(7));
-  });
-
-  it("เปลี่ยนกลุ่มของหอที่เปิดอยู่ → ปิดการแจ้งเตือนจนกว่าจะเปิดใหม่ · ใส่ id เดิมซ้ำไม่เขียน audit เพิ่ม", async () => {
-    const a = await actor("admin1");
-    await linked(icu, gid(1));
-    await set(a, icu, gid(2));
-    expect(await row()).toMatchObject({ line_group_id: gid(2), enabled: false });
-    await set(a, icu, gid(2));
+    await detect(gid(7));
+    await use(a, "0007");
+    expect(await row()).toMatchObject({ group_id: gid(7), enabled: false });
+    expect(await audits()).toEqual([{ action: "line_group_set", target_ward_id: null, changes: [{ field: "linked", before: false, after: true }] }]);
+    await use(a, "0007"); // กลุ่มเดิม ไม่เขียน audit เพิ่ม
     expect(await audits()).toHaveLength(1);
   });
-
-  it.each([[""], ["C-grp"], ["c" + "0".repeat(32)], ["C" + "0".repeat(31)], ["C" + "0".repeat(33)], ["C" + "G".repeat(32)], [123], [null], [undefined]])("รูปแบบผิด %j → Invalid line group id", async (bad) => {
+  it("ไม่มีกลุ่มที่พบ หรือกลุ่มเปลี่ยนไปแล้ว → ปฏิเสธ", async () => {
     const a = await actor("admin1");
-    await expect(set(a, icu, bad)).rejects.toThrow("Invalid line group id");
-    expect(await row()).toBeUndefined();
+    await expect(use(a, "0007")).rejects.toThrow("Line group changed");
+    await detect(gid(8));
+    await expect(use(a, "0007")).rejects.toThrow("Line group changed");
   });
-
-  it("กลุ่มที่หออื่นใช้อยู่ → ปฏิเสธ · หอปิด/ไม่มี → ปฏิเสธ", async () => {
+  it("เลิกผูก: ล้าง group id และปิด · ยังไม่ผูกไม่เขียน audit", async () => {
     const a = await actor("admin1");
-    const w2 = await seedWard(db, "W2");
-    await linked(w2, gid(5));
-    await expect(set(a, icu, gid(5))).rejects.toThrow("Line group already used");
-    await expect(set(a, 9999, gid(6))).rejects.toThrow("Ward not found");
-    await pg.query("UPDATE wards SET deleted_at = now() WHERE id = $1", [icu]);
-    await expect(set(a, icu, gid(6))).rejects.toThrow("Ward not found");
-  });
-});
-
-describe("Group ID ค้างของหอที่ปิด", () => {
-  it("หอเปิดใช้กลุ่มของหอที่ปิดไปแล้วได้ และแถวของหอที่ปิดถูกล้าง", async () => {
-    const a = await actor("admin1");
-    const old = await seedWard(db, "Old");
-    await linked(old, gid(8));
-    await pg.query("UPDATE wards SET deleted_at = now() WHERE id = $1", [old]);
-    await adminSetLineGroup(db, a.user, { wardId: icu, groupId: gid(8), requestId: rid() });
-    expect(await row()).toMatchObject({ line_group_id: gid(8) });
-    expect(await row(old)).toMatchObject({ line_group_id: null, enabled: false });
-  });
-});
-
-describe("adminUnlinkLineGroup", () => {
-  it("เลิกผูก: ล้าง group id ปิดการแจ้งเตือน และลง audit", async () => {
-    const a = await actor("admin1");
-    await linked();
-    await adminUnlinkLineGroup(db, a.user, { wardId: icu, requestId: rid() });
-    expect(await row()).toMatchObject({ line_group_id: null, linked_at: null, enabled: false });
-    expect((await audits()).map((x) => x.action)).toEqual(["line_unlink"]);
-  });
-  it("ยังไม่ผูก → สำเร็จเฉยๆ ไม่เขียน audit", async () => {
-    const a = await actor("admin1");
-    expect(await adminUnlinkLineGroup(db, a.user, { wardId: icu, requestId: rid() })).toEqual({ success: true });
+    await unlink(a);
     expect(await audits()).toHaveLength(0);
+    await linked();
+    await unlink(a);
+    expect(await row()).toMatchObject({ group_id: null, linked_at: null, enabled: false });
+    expect((await audits()).map((x) => x.action)).toEqual(["line_unlink"]);
   });
 });
 
 describe("adminSendLineTest", () => {
-  it("ส่งข้อความทดสอบไปกลุ่มที่ผูก", async () => {
+  it("ส่งไปกลุ่มที่ผูก", async () => {
     const a = await actor("admin1");
-    await linked(icu, gid(1));
+    await linked(gid(1));
     const { sender, push } = fake();
-    expect(await adminSendLineTest(db, a.user, { wardId: icu }, sender)).toEqual({ success: true });
-    expect(push).toHaveBeenCalledWith(gid(1), expect.stringContaining("ICU"));
+    expect(await adminSendLineTest(db, a.user, sender)).toEqual({ success: true });
+    expect(push).toHaveBeenCalledWith(gid(1), expect.stringContaining("Lab"));
   });
-  it("ยังไม่ผูก / ไม่มี token / ส่งไม่สำเร็จ → ข้อผิดพลาดที่ไม่มีรายละเอียดภายใน", async () => {
+  it("ยังไม่ผูก / ไม่มี token / ส่งไม่สำเร็จ", async () => {
     const a = await actor("admin1");
-    await expect(adminSendLineTest(db, a.user, { wardId: icu }, fake().sender)).rejects.toThrow("Line group not linked");
+    await expect(adminSendLineTest(db, a.user, fake().sender)).rejects.toThrow("Line group not linked");
     await linked();
-    await expect(adminSendLineTest(db, a.user, { wardId: icu }, null)).rejects.toThrow("Line is not configured");
-    await expect(adminSendLineTest(db, a.user, { wardId: icu }, fake(true).sender)).rejects.toThrow("Line send failed");
+    await expect(adminSendLineTest(db, a.user, null)).rejects.toThrow("Line is not configured");
+    await expect(adminSendLineTest(db, a.user, fake(true).sender)).rejects.toThrow("Line send failed");
   });
 });
 
-describe("ผ่าน dispatch (rpc)", () => {
-  it("get → update → ใส่ Group ID ผ่านเส้นทางจริง", async () => {
+describe("ผ่าน dispatch และ role แอป", () => {
+  it("get → ใช้กลุ่มที่พบ → เปิดใช้", async () => {
     const a = await actor("admin1");
     const call = (action: string, body: Record<string, unknown>) => dispatch(db, { action, sessionToken: a.token, ...body });
+    await detect(gid(3));
     expect((await call("adminGetLineSettings", {})).success).toBe(true);
-    expect(await call("adminUpdateLineSettings", { wardId: icu, ...SETTINGS, requestId: rid() })).toEqual({ success: true });
-    expect(await call("adminUpdateLineSettings", { wardId: icu, ...SETTINGS, enabled: true, requestId: rid() })).toEqual({ success: false, message: "Line group not linked" });
-    expect(await call("adminSetLineGroup", { wardId: icu, groupId: "ไม่ใช่ id", requestId: rid() })).toEqual({ success: false, message: "Invalid line group id" });
-    expect(await call("adminSetLineGroup", { wardId: icu, groupId: gid(3), requestId: rid() })).toEqual({ success: true });
-    expect(await call("adminUpdateLineSettings", { wardId: icu, ...SETTINGS, enabled: true, requestId: rid() })).toEqual({ success: true });
+    expect(await call("adminUseDetectedLineGroup", { hint: "0003", requestId: rid() })).toEqual({ success: true });
+    expect(await call("adminUpdateLineSettings", { ...SETTINGS, enabled: true, requestId: rid() })).toEqual({ success: true });
+  });
+  it("0009: role แอปเพิ่ม/แก้ได้ ลบไม่ได้ มีได้แถวเดียว", async () => {
+    await asApp(pg, async () => {
+      expect(await failure(pg, "INSERT INTO line_lab_group (id) VALUES (1)")).toBeNull();
+      expect(await failure(pg, "UPDATE line_lab_group SET enabled = false")).toBeNull();
+      expect(await failure(pg, "DELETE FROM line_lab_group")).toMatch(/permission denied/);
+      expect(await failure(pg, "INSERT INTO line_lab_group (id) VALUES (2)")).toMatch(/check/i);
+    });
   });
 });
 
@@ -233,13 +193,13 @@ describe("migration 0005", () => {
   });
   it("CHECK: group id ซ้ำหรือผิดรูปถูกปฏิเสธ", async () => {
     const w2 = await seedWard(db, "W2");
-    await linked(icu, gid(9));
+    await wardRow(icu, gid(9));
     expect(await failure(pg, "INSERT INTO ward_line_settings (ward_id, line_group_id) VALUES ($1, $2)", [w2, gid(9)])).toMatch(/unique|duplicate/i);
     expect(await failure(pg, "INSERT INTO ward_line_settings (ward_id, line_group_id) VALUES ($1, 'C-grp')", [w2])).toMatch(/check/i);
   });
   it("ย้อนกลับ: ลบตารางใหม่ รันซ้ำได้ ไม่ลบแถว admin_audit และ action ใหม่ไม่ผ่านอีก", async () => {
     const a = await actor("admin1");
-    await update(a, icu, { notifyLow: false });
+    await update(a, { notifyLow: false });
     await applyMigration(pg, "0005_line_notify_rollback.sql");
     await applyMigration(pg, "0005_line_notify_rollback.sql");
     for (const t of ["ward_line_settings"]) expect((await pg.query<{ r: unknown }>("SELECT to_regclass($1) AS r", [t])).rows[0].r).toBeNull();

@@ -19,7 +19,7 @@ const ITEMS: Item[] = [
   { href: "/dashboard/settings/wards", title: "จัดการหอ", desc: "เพิ่มหอ เปลี่ยนชื่อ ปิดหอที่ไม่ใช้แล้ว", icon: Hospital, adminOnly: true },
   { href: "/dashboard/settings/maintenance", title: "ตารางบำรุงรักษา", desc: "กำหนดว่าวันไหนต้องบำรุงรักษาที่หอไหน", icon: CalendarCheck, adminOnly: true },
   { href: "/dashboard/settings/expiry", title: "เตือนวันหมดอายุน้ำยา", desc: "กำหนดว่าเตือนก่อนหมดอายุกี่วัน", icon: BellRing, adminOnly: true },
-  { href: "/dashboard/settings/line", title: "แจ้งเตือนผ่านไลน์", desc: "ผูกกลุ่มไลน์ของหอ และเลือกเรื่องที่แจ้ง", icon: MessageCircle, adminOnly: true },
+  { href: "/dashboard/settings/line", title: "แจ้งเตือนผ่านไลน์", desc: "กลุ่มไลน์เจ้าหน้าที่ Lab รับแจ้งเตือนของทุกหอ", icon: MessageCircle, adminOnly: true },
   { href: "/dashboard/settings/notifications", title: "การแจ้งเตือนบนเครื่องนี้", desc: "ให้มือถือเครื่องนี้เด้งเตือนของหอ", icon: Smartphone },
   { href: "/dashboard/help", title: "คู่มือและช่วยเหลือ", desc: "วิธีใช้งานทีละขั้น", icon: HelpCircle },
 ];

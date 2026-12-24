@@ -20,7 +20,7 @@ export function newEmptyDb(): PGlite {
 }
 
 // migration ทั้งหมดตามลำดับ (เพิ่มไฟล์ใหม่ที่นี่)
-export const MIGRATIONS = ["0001_init.sql", "0002_user_wards.sql", "0003_settings.sql", "0004_prehash.sql", "0005_line_notify.sql", "0006_maintenance_schedule.sql", "0007_expiry_warn_settings.sql", "0008_notifications.sql"];
+export const MIGRATIONS = ["0001_init.sql", "0002_user_wards.sql", "0003_settings.sql", "0004_prehash.sql", "0005_line_notify.sql", "0006_maintenance_schedule.sql", "0007_expiry_warn_settings.sql", "0008_notifications.sql", "0009_line_lab_group.sql"];
 
 // ฐานข้อมูลที่รัน migration ทุกไฟล์แล้ว
 export async function newDb(): Promise<PGlite> {

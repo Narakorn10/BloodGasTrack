@@ -30,5 +30,19 @@ export const maintenanceNotice = (ward: string): Notice => ({
   body: "กรุณาทำ Deprotein / Conditioning แล้วบันทึกในระบบ",
 });
 
+// ข้อความรวมทุกหอสำหรับกลุ่มไลน์ Lab
+export const labSummaryNotice = (sections: Array<{ ward: string; lines: string[] }>): Notice => ({
+  title: "⚠️ สรุปน้ำยา",
+  body: sections.map((s) => `${s.ward}\n${s.lines.join("\n")}`).join("\n"),
+});
+export const labQcNotice = (items: Array<{ ward: string; expiry: string; days: number }>): Notice => ({
+  title: "🔴 QC ใกล้หมดอายุ",
+  body: [...items.map((i) => `• ${i.ward}: ${remaining(i.days)} (${thaiDate(i.expiry)})`), "กรุณาเตรียมขวดใหม่"].join("\n"),
+});
+export const labMaintenanceNotice = (wards: string[]): Notice => ({
+  title: "🔧 วันนี้มีนัดบำรุงรักษา",
+  body: [...wards.map((w) => `• ${w}`), "กรุณาทำ Deprotein / Conditioning แล้วบันทึกในระบบ"].join("\n"),
+});
+
 export const asText = (n: Notice) => `${n.title}\n${n.body}`;
 export const TEST_MESSAGE = (ward: string) => `✅ ทดสอบการแจ้งเตือนของ ${ward} — ถ้าเห็นข้อความนี้ แปลว่าตั้งค่าสำเร็จ`;
