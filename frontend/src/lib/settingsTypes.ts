@@ -13,22 +13,22 @@ export interface AdminUser {
   lastLoginAt: string | null;
 }
 
-export interface LineWardSettings {
-  wardId: number;
-  name: string;
+export interface LineGroupSettings {
   linked: boolean;
   /** ท้าย 4 ตัวของ Group ID (ไม่ส่ง id เต็ม) */
   groupHint: string | null;
-  linkedAt: string | null;
   enabled: boolean;
   notifyExpiry: boolean;
   notifyLow: boolean;
+  /** กลุ่มที่ webhook พบและยังไม่ได้ผูก */
+  detected: { hint: string; at: string | null } | null;
 }
 
 /** ตั้งค่า env บนเซิร์ฟเวอร์ครบหรือยัง (ไม่มีค่าลับ) */
 export interface LineConfigured {
   push: boolean;
   cron: boolean;
+  webhook: boolean;
 }
 
 export interface AdminWard {

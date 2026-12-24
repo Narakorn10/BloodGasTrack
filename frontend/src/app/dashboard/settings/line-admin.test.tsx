@@ -3,27 +3,21 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "@/lib/session";
 import { SessionContext } from "@/lib/sessionContext";
-import type { LineConfigured, LineWardSettings } from "@/lib/settingsTypes";
+import type { LineConfigured, LineGroupSettings } from "@/lib/settingsTypes";
 
 const post = vi.fn();
 vi.mock("@/lib/api", () => ({ api: { post: (...a: unknown[]) => post(...a) } }));
 import LineSettingsPage from "./line/page";
 
 const session = (role: string): Session => ({ token: "t", user: { username: "admin-test", fullName: "แอดมินทดสอบ", role, company: "", wards: [] } });
-const W = (o: Partial<LineWardSettings> & Pick<LineWardSettings, "wardId" | "name">): LineWardSettings => ({
-  linked: false, groupHint: null, linkedAt: null, enabled: false, notifyExpiry: true, notifyLow: true, ...o,
-});
-const WARDS: LineWardSettings[] = [
-  W({ wardId: 1, name: "หอทดสอบ A", linked: true, groupHint: "ab12", enabled: true, linkedAt: "2026-12-01T03:00:00.000Z" }),
-  W({ wardId: 2, name: "หอทดสอบ B" }),
-];
-const ALL_SET: LineConfigured = { push: true, cron: true };
-const GID = `C${"0123456789abcdef".repeat(2)}`; // รูปแบบ group id ที่ถูกต้อง (ค่าสมมติ)
+const G = (o: Partial<LineGroupSettings> = {}): LineGroupSettings => ({ linked: false, groupHint: null, enabled: false, notifyExpiry: true, notifyLow: true, detected: null, ...o });
+const LINKED = G({ linked: true, groupHint: "ab12", enabled: true });
+const ALL_SET: LineConfigured = { push: true, cron: true, webhook: true };
 
-function server(o: { configured?: LineConfigured; overrides?: Record<string, (b: Record<string, unknown>) => unknown> } = {}) {
-  post.mockImplementation(async (action: string, body: Record<string, unknown> = {}) => {
-    if (o.overrides?.[action]) return o.overrides[action](body);
-    if (action === "adminGetLineSettings") return { success: true, wards: WARDS, configured: o.configured ?? ALL_SET };
+function server(o: { group?: LineGroupSettings; configured?: LineConfigured; overrides?: Record<string, () => unknown> } = {}) {
+  post.mockImplementation(async (action: string) => {
+    if (o.overrides?.[action]) return o.overrides[action]();
+    if (action === "adminGetLineSettings") return { success: true, group: o.group ?? LINKED, configured: o.configured ?? ALL_SET };
     return { success: true };
   });
 }
@@ -34,7 +28,7 @@ const renderPage = (role = "admin") =>
     </SessionContext.Provider>,
   );
 const calls = (a: string) => post.mock.calls.filter((c) => c[0] === a);
-const card = async (name: string) => within(await screen.findByRole("region", { name }));
+const card = async () => within(await screen.findByRole("region", { name: "กลุ่ม Lab" }));
 
 beforeEach(() => {
   post.mockReset();
@@ -49,101 +43,61 @@ describe("แจ้งเตือนผ่านไลน์ (ตั้งค�
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("แสดงสถานะผูกกลุ่มของแต่ละหอ และไม่แสดง group id", async () => {
-    server();
-    renderPage();
-    const a = await card("หอทดสอบ A");
-    const b = await card("หอทดสอบ B");
-    expect(a.getByText("ใช้กลุ่ม …ab12")).toBeTruthy();
-    expect(b.getByText("ยังไม่ได้ใส่ Group ID")).toBeTruthy();
-    expect(a.queryByLabelText(/Group ID ของกลุ่มไลน์/)).toBeNull(); // หอที่ผูกแล้วไม่โชว์ช่องกรอก
-    expect((b.getByRole("checkbox", { name: "เปิดการแจ้งเตือนของหอนี้" }) as HTMLInputElement).disabled).toBe(true);
-    expect((a.getByRole("checkbox", { name: "เปิดการแจ้งเตือนของหอนี้" }) as HTMLInputElement).checked).toBe(true);
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("env ไม่ครบ → เตือนพร้อมชื่อตัวแปรที่ขาด (ไม่แสดงค่า)", async () => {
-    server({ configured: { push: false, cron: false } });
+  it("env ไม่ครบ → เตือนพร้อมชื่อตัวแปรที่ขาด", async () => {
+    server({ configured: { push: false, cron: false, webhook: false } });
     renderPage();
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("LINE_CHANNEL_ACCESS_TOKEN");
-    expect(alert.textContent).toContain("CRON_SECRET");
-    expect(alert.textContent).not.toContain("LINE_CHANNEL_SECRET"); // ไม่มี webhook จึงไม่ต้องใช้ secret ตัวนี้
+    for (const name of ["LINE_CHANNEL_ACCESS_TOKEN", "LINE_CHANNEL_SECRET", "CRON_SECRET"]) expect(alert.textContent).toContain(name);
   });
 
-  it("ใส่ Group ID แล้วบันทึก → ส่งไป adminSetLineGroup พร้อม requestId (ตัดช่องว่างหัวท้าย)", async () => {
-    server();
+  it("ยังไม่ผูกและยังไม่พบกลุ่ม → บอก Webhook URL ปิดช่องเปิดใช้ และตรวจซ้ำได้", async () => {
+    server({ group: G() });
     const u = userEvent.setup();
     renderPage();
-    const b = await card("หอทดสอบ B");
-    await u.type(b.getByLabelText(/Group ID ของกลุ่มไลน์/), `  ${GID}  `);
-    await u.click(b.getByRole("button", { name: "บันทึก Group ID" }));
-    await waitFor(() => expect(calls("adminSetLineGroup")).toHaveLength(1));
-    const [, body] = calls("adminSetLineGroup")[0] as [string, Record<string, unknown>];
-    expect(body).toMatchObject({ wardId: 2, groupId: GID });
+    const c = await card();
+    expect(c.getByText(/\/api\/line\/webhook$/)).toBeTruthy();
+    expect((c.getByRole("checkbox", { name: "เปิดการแจ้งเตือนเข้ากลุ่ม" }) as HTMLInputElement).disabled).toBe(true);
+    expect(c.queryByRole("button", { name: "ส่งข้อความทดสอบ" })).toBeNull();
+    await u.click(c.getByRole("button", { name: "ตรวจหากลุ่ม" }));
+    await waitFor(() => expect(calls("adminGetLineSettings")).toHaveLength(2));
+  });
+
+  it("พบกลุ่ม → กดใช้กลุ่มนี้ ส่งท้าย 4 ตัวกับ requestId", async () => {
+    server({ group: G({ detected: { hint: "cd34", at: null } }) });
+    const u = userEvent.setup();
+    renderPage();
+    await u.click((await card()).getByRole("button", { name: "ใช้กลุ่มนี้" }));
+    await waitFor(() => expect(calls("adminUseDetectedLineGroup")).toHaveLength(1));
+    const [, body] = calls("adminUseDetectedLineGroup")[0] as [string, Record<string, unknown>];
+    expect(body.hint).toBe("cd34");
     expect(String(body.requestId)).toMatch(/^[0-9a-f-]{36}$/);
-    expect(await screen.findByText(/บันทึก Group ID แล้ว/)).toBeTruthy();
   });
 
-  it("Group ID รูปแบบผิด → แจ้งใต้ช่องและไม่เรียก API", async () => {
+  it("บันทึก ทดสอบ และยกเลิกการผูก (ต้องยืนยัน)", async () => {
     server();
     const u = userEvent.setup();
     renderPage();
-    const b = await card("หอทดสอบ B");
-    await u.type(b.getByLabelText(/Group ID ของกลุ่มไลน์/), "C-ไม่ใช่");
-    await u.click(b.getByRole("button", { name: "บันทึก Group ID" }));
-    expect(await b.findByText(/Group ID ต้องขึ้นต้นด้วย C/)).toBeTruthy();
-    expect(calls("adminSetLineGroup")).toHaveLength(0);
-  });
-
-  it("หน้านี้ไม่มีส่วนรับข้อมูลจากไลน์ (ไม่มีรหัสผูกกลุ่ม/ไม่พูดถึงการพิมพ์ในกลุ่ม)", async () => {
-    server();
-    renderPage();
-    await card("หอทดสอบ B");
-    expect(screen.queryByText(/รหัสผูกกลุ่ม/)).toBeNull();
-    expect(screen.getByText(/ส่งออกอย่างเดียว/)).toBeTruthy();
-  });
-
-  it("บันทึกการตั้งค่า: ส่งค่าทั้งหมดไป action เดียว", async () => {
-    server();
-    const u = userEvent.setup();
-    renderPage();
-    const a = await card("หอทดสอบ A");
-    await u.click(a.getByRole("checkbox", { name: /ต่ำกว่า/ }));
-    await u.click(a.getByRole("button", { name: "บันทึกการตั้งค่า" }));
+    let c = await card();
+    await u.click(c.getByRole("checkbox", { name: /ต่ำกว่า/ }));
+    await u.click(c.getByRole("button", { name: "บันทึกการตั้งค่า" }));
     await waitFor(() => expect(calls("adminUpdateLineSettings")).toHaveLength(1));
-    expect(calls("adminUpdateLineSettings")[0][1]).toMatchObject({ wardId: 1, enabled: true, notifyExpiry: true, notifyLow: false });
-    expect(await screen.findByText("บันทึกการตั้งค่าแล้ว")).toBeTruthy();
-  });
-
-  it("ส่งข้อความทดสอบ และยกเลิกการผูกกลุ่ม ใช้ได้เฉพาะหอที่ผูกแล้ว", async () => {
-    server();
-    const u = userEvent.setup();
-    renderPage();
-    const a = await card("หอทดสอบ A");
-    const b = await card("หอทดสอบ B");
-    expect(b.queryByRole("button", { name: "ส่งข้อความทดสอบ" })).toBeNull();
-    expect(b.queryByRole("button", { name: "ยกเลิกการผูกกลุ่ม" })).toBeNull();
-    await u.click(a.getByRole("button", { name: "ส่งข้อความทดสอบ" }));
+    expect(calls("adminUpdateLineSettings")[0][1]).toMatchObject({ enabled: true, notifyExpiry: true, notifyLow: false });
+    c = await card();
+    await u.click(c.getByRole("button", { name: "ส่งข้อความทดสอบ" }));
     await waitFor(() => expect(calls("adminSendLineTest")).toHaveLength(1));
-    expect(calls("adminSendLineTest")[0][1]).toMatchObject({ wardId: 1 });
-    await u.click(a.getByRole("button", { name: "ยกเลิกการผูกกลุ่ม" }));
-    expect(calls("adminUnlinkLineGroup")).toHaveLength(0); // ต้องยืนยันก่อน
-    await u.click(a.getByRole("button", { name: "ไม่ยกเลิก" }));
-    await u.click(a.getByRole("button", { name: "ยกเลิกการผูกกลุ่ม" }));
-    await u.click(a.getByRole("button", { name: "ยืนยันยกเลิกการผูก" }));
+    await u.click(c.getByRole("button", { name: "ยกเลิกการผูกกลุ่ม" }));
+    expect(calls("adminUnlinkLineGroup")).toHaveLength(0);
+    await u.click(c.getByRole("button", { name: "ยืนยันยกเลิกการผูก" }));
     await waitFor(() => expect(calls("adminUnlinkLineGroup")).toHaveLength(1));
-    expect(calls("adminUnlinkLineGroup")[0][1]).toMatchObject({ wardId: 1 });
   });
 
-  it("เซิร์ฟเวอร์ปฏิเสธ → แสดงข้อความไทยในการ์ดของหอนั้น (ไม่ใช่ข้อความอังกฤษดิบ)", async () => {
+  it("เซิร์ฟเวอร์ปฏิเสธ → ข้อความไทย", async () => {
     server({ overrides: { adminSendLineTest: () => ({ success: false, message: "Line send failed" }) } });
     const u = userEvent.setup();
     renderPage();
-    const a = await card("หอทดสอบ A");
-    await u.click(a.getByRole("button", { name: "ส่งข้อความทดสอบ" }));
-    expect((await a.findByRole("alert")).textContent).toContain("ส่งข้อความไปไลน์ไม่สำเร็จ");
-    expect(screen.queryByText("Line send failed")).toBeNull();
+    const c = await card();
+    await u.click(c.getByRole("button", { name: "ส่งข้อความทดสอบ" }));
+    expect((await c.findByRole("alert")).textContent).toContain("ส่งข้อความไปไลน์ไม่สำเร็จ");
   });
 
   it("โหลดไม่สำเร็จ → ข้อความไทยและปุ่มลองอีกครั้ง", async () => {

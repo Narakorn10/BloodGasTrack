@@ -4,7 +4,7 @@ const API = "https://api.line.me/v2/bot/message";
 const TIMEOUT_MS = 8_000;
 const MAX_TEXT = 4_500; // LINE รับไม่เกิน 5,000 ตัวอักษรต่อข้อความ
 
-// ส่งออกอย่างเดียว (push): ไม่มีการรับ event/ข้อความจากไลน์ ไม่มี webhook
+// ไฟล์นี้ส่งออกอย่างเดียว (push) · การรับรหัสกลุ่มอยู่ที่ webhook.ts
 export type LineSender = {
   push(to: string, text: string): Promise<void>;
 };

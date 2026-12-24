@@ -58,9 +58,8 @@ const EXACT: Record<string, string> = {
   "Ward is closed": "หอนี้ถูกปิดอยู่ เปิดหอกลับก่อนจึงจะเปลี่ยนชื่อได้",
 
   // แจ้งเตือนผ่านไลน์บอท
-  "Line group not linked": "หอนี้ยังไม่ได้ใส่ Group ID ของกลุ่มไลน์",
-  "Invalid line group id": "Group ID ไม่ถูกต้อง (ขึ้นต้นด้วย C ตามด้วยตัวอักษร a-f/ตัวเลข 32 ตัว)",
-  "Line group already used": "Group ID นี้ถูกใช้กับหออื่นอยู่แล้ว",
+  "Line group not linked": "ยังไม่ได้ผูกกลุ่มไลน์",
+  "Line group changed": "กลุ่มที่พบเปลี่ยนไป กดตรวจหากลุ่มอีกครั้ง",
   "Invalid setting value": "ค่าที่ตั้งไม่ถูกต้อง กรุณาตรวจตัวเลขอีกครั้ง",
   "Line is not configured": "เซิร์ฟเวอร์ยังไม่ได้ตั้งค่าบอทไลน์ (ต้องตั้ง LINE_CHANNEL_ACCESS_TOKEN)",
   "Invalid subscription": "เครื่องนี้ลงทะเบียนรับแจ้งเตือนไม่ได้ ลองเปิดใหม่อีกครั้ง",
