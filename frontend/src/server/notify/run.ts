@@ -36,7 +36,7 @@ async function loadLab(db: Db, line: LineSender | null): Promise<LabTarget | nul
   return {
     key: "line:lab", expiry: r.notify_expiry === true, low: r.notify_low === true,
     send: async (n) => {
-      await line.push(String(r.group_id), asText(n));
+      await line.push(String(r.group_id), n.card ?? asText(n));
       return true;
     },
   };

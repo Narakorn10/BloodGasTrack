@@ -5,8 +5,11 @@ const TIMEOUT_MS = 8_000;
 const MAX_TEXT = 4_500; // LINE รับไม่เกิน 5,000 ตัวอักษรต่อข้อความ
 
 // ไฟล์นี้ส่งออกอย่างเดียว (push) · การรับรหัสกลุ่มอยู่ที่ webhook.ts
+/** การ์ด Flex · altText คือข้อความที่เห็นบนแถบแจ้งเตือน */
+export type LineCard = { altText: string; contents: Record<string, unknown> };
+
 export type LineSender = {
-  push(to: string, text: string): Promise<void>;
+  push(to: string, message: string | LineCard): Promise<void>;
 };
 
 export class LineSendError extends Error {
@@ -32,6 +35,6 @@ const clip = (text: string) => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TE
 export function getLineSender(token = process.env.LINE_CHANNEL_ACCESS_TOKEN): LineSender | null {
   if (!token) return null;
   return {
-    push: (to, text) => post(token, { to, messages: [{ type: "text", text: clip(text) }] }),
+    push: (to, m) => post(token, { to, messages: [typeof m === "string" ? { type: "text", text: clip(m) } : { type: "flex", ...m }] }),
   };
 }
