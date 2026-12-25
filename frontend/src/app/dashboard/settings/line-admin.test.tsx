@@ -62,6 +62,21 @@ describe("แจ้งเตือนผ่านไลน์ (ตั้งค�
     await waitFor(() => expect(calls("adminGetLineSettings")).toHaveLength(2));
   });
 
+  it("ตรวจหากลุ่ม → ระหว่างรอปุ่มขึ้น 'กำลังตรวจ…' แล้วบอกว่ายังไม่พบกลุ่ม", async () => {
+    let release: (v: unknown) => void = () => {};
+    let loads = 0;
+    const reply = { success: true, group: G(), configured: ALL_SET };
+    server({ overrides: { adminGetLineSettings: () => (++loads === 1 ? reply : new Promise((r) => (release = r))) } });
+    const u = userEvent.setup();
+    renderPage();
+    const c = await card();
+    await u.click(c.getByRole("button", { name: "ตรวจหากลุ่ม" }));
+    expect((c.getByRole("button", { name: "กำลังตรวจ…" }) as HTMLButtonElement).disabled).toBe(true);
+    release(reply);
+    expect(await screen.findByText(/ยังไม่พบกลุ่ม —/)).toBeTruthy();
+    expect((c.getByRole("button", { name: "ตรวจหากลุ่ม" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("พบกลุ่ม → กดใช้กลุ่มนี้ ส่งท้าย 4 ตัวกับ requestId", async () => {
     server({ group: G({ detected: { hint: "cd34", at: null } }) });
     const u = userEvent.setup();

@@ -9,6 +9,7 @@ export type LineForm = Pick<LineGroupSettings, "enabled" | "notifyExpiry" | "not
 interface Props {
   group: LineGroupSettings;
   busy: boolean;
+  checking: boolean;
   error: string;
   onRefresh: () => void;
   onUseDetected: (hint: string) => void;
@@ -19,7 +20,7 @@ interface Props {
 
 const WEBHOOK_PATH = "/api/line/webhook";
 
-export function LineGroupCard({ group, busy, error, onRefresh, onUseDetected, onSave, onUnlink, onTest }: Props) {
+export function LineGroupCard({ group, busy, checking, error, onRefresh, onUseDetected, onSave, onUnlink, onTest }: Props) {
   const [enabled, setEnabled] = useState(group.enabled);
   const [notifyExpiry, setNotifyExpiry] = useState(group.notifyExpiry);
   const [notifyLow, setNotifyLow] = useState(group.notifyLow);
@@ -49,7 +50,7 @@ export function LineGroupCard({ group, busy, error, onRefresh, onUseDetected, on
           </ol>
         )
       )}
-      <Button variant="secondary" className="self-start" disabled={busy} onClick={onRefresh}>ตรวจหากลุ่ม</Button>
+      <Button variant="secondary" className="self-start" disabled={busy} loading={checking} loadingText="กำลังตรวจ…" onClick={onRefresh}>ตรวจหากลุ่ม</Button>
 
       <label className="flex min-h-11 items-center gap-3">
         <input type="checkbox" className="size-5 accent-primary" checked={enabled} disabled={!group.linked} onChange={(e) => setEnabled(e.target.checked)} />
@@ -66,7 +67,7 @@ export function LineGroupCard({ group, busy, error, onRefresh, onUseDetected, on
           <input type="checkbox" className="size-5 accent-primary" checked={notifyLow} onChange={(e) => setNotifyLow(e.target.checked)} />
           <span>ปริมาณเหลือต่ำกว่า 30%</span>
         </label>
-        <p className="text-sm text-muted-foreground">สรุปรวมทุกหอวันละครั้งเวลา 08:00 น. และนัดบำรุงรักษา 12:00 น. · ข้อความไม่มีชื่อผู้บันทึกหรือหมายเหตุ</p>
+        <p className="text-sm text-muted-foreground">ส่งทุกวันเวลา 08:00 น. บอกน้ำยาคงเหลือของทุกหอและงานที่ต้องทำ (รวมนัดบำรุงรักษา) · ข้อความไม่มีชื่อผู้บันทึกหรือหมายเหตุ</p>
       </fieldset>
 
       {error && <p role="alert" className="rounded-control border border-danger bg-danger-soft px-3.5 py-2.5 text-danger-text">{error}</p>}

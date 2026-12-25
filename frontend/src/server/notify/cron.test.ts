@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GET as daily } from "@/app/api/cron/notify-daily/route";
-import { GET as maintenance } from "@/app/api/cron/notify-maintenance/route";
 
 afterEach(() => vi.unstubAllEnvs());
 
-describe.each([["daily", daily], ["maintenance", maintenance]])("cron %s", (name, GET) => {
+describe.each([["daily", daily]])("cron %s", (name, GET) => {
   const call = (auth?: string) => GET(new Request(`http://x/api/cron/notify-${name}`, { headers: auth ? { authorization: auth } : {} }));
   it("ไม่ตั้ง CRON_SECRET → 503 · Bearer ผิด → 401", async () => {
     vi.stubEnv("CRON_SECRET", "");
