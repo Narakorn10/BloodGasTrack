@@ -130,6 +130,16 @@ function review(s: WardStatus, want: { expiry: boolean; low: boolean }, days: Re
   return { report, qc };
 }
 
+// สรุปรวมทุกหอ ณ ตอนนี้ สำหรับแอดมินกดส่งเอง · ไม่ลง notify_sent จึงไม่กระทบรอบ 08:00
+export async function buildLabSummary(db: Db, want: { expiry: boolean; low: boolean }, now = new Date()): Promise<Notice | null> {
+  const today = bangkokToday(now);
+  const days = await getWarnDaysOrDefault(db, { role: "system" } as unknown as SessionUser);
+  const statuses = await loadStatuses(db);
+  if (statuses.length === 0) return null;
+  const due = await dueMaintenance(db, statuses, now);
+  return labDailyNotice(today, statuses.map((s) => review(s, want, days, today, due).report));
+}
+
 // รอบ 08:00: ข้อความประจำวัน (คงเหลือ + งานที่ต้องทำ รวมบำรุงรักษา) + ข้อความ QC เพิ่มเมื่อเหลือ 0–7 วัน
 // มือถือ = แยกตามหอของเครื่อง · กลุ่มไลน์ Lab = รวมทุกหอเป็นข้อความเดียว
 export async function runDaily(db: Db, senders: Senders, now = new Date()): Promise<RunResult> {

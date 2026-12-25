@@ -8,7 +8,7 @@ import { LineSendError, type LineSender } from "../line/client";
 import { asApp, failure, applyMigration, newDbAt0003, readMigration } from "@/test/pglite";
 import { newServerDb } from "@/test/pglite-db";
 import { seedUser, seedWard } from "@/test/seed";
-import { adminGetLineSettings, adminSendLineTest, adminUnlinkLineGroup, adminUpdateLineSettings, adminUseDetectedLineGroup } from "./line";
+import { adminGetLineSettings, adminSendLineSummary, adminSendLineTest, adminUnlinkLineGroup, adminUpdateLineSettings, adminUseDetectedLineGroup } from "./line";
 
 let pg: PGlite;
 let db: Db;
@@ -61,6 +61,7 @@ describe("สิทธิ์: เฉพาะแอดมินทุก action"
       adminUseDetectedLineGroup: { hint: "0001", requestId: rid() },
       adminUnlinkLineGroup: { requestId: rid() },
       adminSendLineTest: {},
+      adminSendLineSummary: {},
     };
     for (const [action, body] of Object.entries(bodies)) expect(await dispatch(db, { action, sessionToken: a.token, ...body })).toEqual({ success: false, message: "Forbidden" });
     expect(await row()).toBeUndefined();
@@ -213,5 +214,26 @@ describe("migration 0005", () => {
     await applyMigration(d, "0005_line_notify.sql");
     await d.close();
     expect(readMigration("0005_line_notify.sql")).not.toMatch(/token\s*[:=]|secret\s*[:=]|postgres(ql)?:\/\//i);
+  });
+});
+
+describe("adminSendLineSummary", () => {
+  it("ส่งสรุปข้อมูลจริงเข้ากลุ่มที่ผูก กดซ้ำส่งได้ และไม่กันรอบ 08:00", async () => {
+    const a = await actor("admin");
+    await linked();
+    const { sender, push } = fake();
+    expect(await adminSendLineSummary(db, a.user, sender)).toEqual({ success: true });
+    await adminSendLineSummary(db, a.user, sender);
+    expect(push).toHaveBeenCalledTimes(2);
+    expect(push.mock.calls[0][0]).toBe(gid(1));
+    expect(push.mock.calls[0][1]).toContain("ICU");
+    expect((await pg.query("SELECT * FROM notify_sent")).rows).toHaveLength(0);
+  });
+  it("ยังไม่ผูก / ไม่มี token / ส่งไม่สำเร็จ", async () => {
+    const a = await actor("admin");
+    await expect(adminSendLineSummary(db, a.user, fake().sender)).rejects.toThrow("Line group not linked");
+    await linked();
+    await expect(adminSendLineSummary(db, a.user, null)).rejects.toThrow("Line is not configured");
+    await expect(adminSendLineSummary(db, a.user, fake(true).sender)).rejects.toThrow("Line send failed");
   });
 });
