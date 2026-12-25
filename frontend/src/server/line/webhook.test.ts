@@ -1,6 +1,6 @@
 // รหัสกลุ่มและ secret เป็นค่าสมมติ รันบน PGlite
 import { createHmac } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import type { Db } from "../db";
 import { newServerDb } from "@/test/pglite-db";
@@ -41,5 +41,18 @@ describe("LINE webhook", () => {
       expect((await call(body)).status).toBe(200);
     }
     expect(await rows()).toHaveLength(0);
+  });
+  it("จด log สถานะกับชนิด event เท่านั้น ไม่มีข้อความหรือรหัส", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const body = JSON.stringify({ events: [event("message", GID), { type: "join", source: { type: "room", roomId: "Rxxx" } }, { type: "<b>\n", source: null }] });
+    await call(body);
+    await call(body, "wrong");
+    await call('{"events":[]}');
+    expect(log.mock.calls.map((c) => c.join(" "))).toEqual([
+      "[line] webhook status=200 events=message:group,join:room,?:?",
+      "[line] webhook status=401",
+      "[line] webhook status=200 events=none",
+    ]);
+    log.mockRestore();
   });
 });
