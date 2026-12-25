@@ -28,12 +28,26 @@ function lastGroupId(body: string): string | null {
   return found;
 }
 
+/** ชนิด event สำหรับ log เท่านั้น เช่น message:group · ไม่มีข้อความ ชื่อ หรือรหัส */
+function eventKinds(body: string): string {
+  const word = (v: unknown) => (typeof v === "string" && /^[a-zA-Z]{1,20}$/.test(v) ? v : "?");
+  try {
+    const { events } = JSON.parse(body) as { events: Array<{ type?: unknown; source?: { type?: unknown } | null } | null> };
+    return events.slice(0, 10).map((e) => `${word(e?.type)}:${word(e?.source?.type)}`).join(",") || "none";
+  } catch {
+    return "unreadable";
+  }
+}
+
 export async function handleLineWebhook(request: Request, getDb: () => Db, secret = process.env.LINE_CHANNEL_SECRET): Promise<Response> {
   if (!secret) return new Response(null, { status: 503 });
   if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY) return new Response(null, { status: 413 });
   const body = await request.text();
   if (body.length > MAX_BODY) return new Response(null, { status: 413 });
-  if (!validSignature(body, request.headers.get("x-line-signature"), secret)) return new Response(null, { status: 401 });
+  if (!validSignature(body, request.headers.get("x-line-signature"), secret)) {
+    console.log("[line] webhook status=401");
+    return new Response(null, { status: 401 });
+  }
   const groupId = lastGroupId(body);
   if (groupId) {
     try {
@@ -47,5 +61,6 @@ export async function handleLineWebhook(request: Request, getDb: () => Db, secre
       return new Response(null, { status: 500 });
     }
   }
+  console.log(`[line] webhook status=200 events=${eventKinds(body)}`);
   return new Response(null, { status: 200 });
 }
