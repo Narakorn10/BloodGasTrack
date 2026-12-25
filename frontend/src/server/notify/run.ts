@@ -140,11 +140,15 @@ export async function buildLabSummary(db: Db, want: { expiry: boolean; low: bool
   return labDailyNotice(today, statuses.map((s) => review(s, want, days, today, due).report));
 }
 
-// รอบ 08:00: ข้อความประจำวัน (คงเหลือ + งานที่ต้องทำ รวมบำรุงรักษา) + ข้อความ QC เพิ่มเมื่อเหลือ 0–7 วัน
+/** สรุปส่งเฉพาะ จันทร์ พุธ ศุกร์ (0 = อาทิตย์) · ข้อความ QC ส่งได้ทุกวัน */
+const SUMMARY_WEEKDAYS = [1, 3, 5];
+
+// รอบ 08:00: สรุป (คงเหลือ + งานที่ต้องทำ รวมบำรุงรักษา) ตามวันที่กำหนด + ข้อความ QC เพิ่มเมื่อเหลือ 0–7 วัน
 // มือถือ = แยกตามหอของเครื่อง · กลุ่มไลน์ Lab = รวมทุกหอเป็นข้อความเดียว
 export async function runDaily(db: Db, senders: Senders, now = new Date()): Promise<RunResult> {
   const result: RunResult = { sent: 0, failed: 0 };
   const today = bangkokToday(now);
+  const summaryDay = SUMMARY_WEEKDAYS.includes(new Date(`${today}T00:00:00Z`).getUTCDay());
   const days = await getWarnDaysOrDefault(db, { role: "system" } as unknown as SessionUser);
   const statuses = await loadStatuses(db);
   const due = await dueMaintenance(db, statuses, now);
@@ -152,7 +156,7 @@ export async function runDaily(db: Db, senders: Senders, now = new Date()): Prom
   const lab = await loadLab(db, senders.line);
   if (lab && statuses.length > 0) {
     const all = statuses.map((s) => ({ wardId: s.wardId, ...review(s, lab, days, today, due) }));
-    await sendOnce(db, lab, "summary", [today], (ref) => ref, () => labDailyNotice(today, all.map((a) => a.report)), result);
+    if (summaryDay) await sendOnce(db, lab, "summary", [today], (ref) => ref, () => labDailyNotice(today, all.map((a) => a.report)), result);
     const qc = all.flatMap((a) => (a.qc ? [{ wardId: a.wardId, ward: a.report.ward, expiry: a.qc.expiry, days: a.qc.left }] : []));
     await sendOnce(db, lab, "qc7", qc, (i) => `${i.wardId}:${i.expiry}`, labQcNotice, result);
   }
@@ -161,7 +165,7 @@ export async function runDaily(db: Db, senders: Senders, now = new Date()): Prom
     const s = statuses.find((x) => x.wardId === t.wardId);
     if (!s) continue;
     const { report, qc } = review(s, { expiry: true, low: true }, days, today, due);
-    await sendOnce(db, t, "summary", [today], (ref) => ref, () => dailyNotice(report), result);
+    if (summaryDay) await sendOnce(db, t, "summary", [today], (ref) => ref, () => dailyNotice(report), result);
     if (qc) await sendOnce(db, t, "qc7", [qc.expiry], (ref) => ref, () => qcNotice(s.ward, qc.expiry, qc.left), result);
   }
   return result;

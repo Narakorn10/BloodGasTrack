@@ -69,7 +69,7 @@ export function LineGroupCard({ group, busy, checking, error, onRefresh, onUseDe
           <input type="checkbox" className="size-5 accent-primary" checked={notifyLow} onChange={(e) => setNotifyLow(e.target.checked)} />
           <span>ปริมาณเหลือต่ำกว่า 30%</span>
         </label>
-        <p className="text-sm text-muted-foreground">ส่งทุกวันเวลา 08:00 น. บอกน้ำยาคงเหลือของทุกหอและงานที่ต้องทำ (รวมนัดบำรุงรักษา) · ข้อความไม่มีชื่อผู้บันทึกหรือหมายเหตุ</p>
+        <p className="text-sm text-muted-foreground">ส่งจันทร์ พุธ ศุกร์ เวลา 08:00 น. บอกน้ำยาคงเหลือของทุกหอและงานที่ต้องทำ (รวมนัดบำรุงรักษา) · ข้อความไม่มีชื่อผู้บันทึกหรือหมายเหตุ</p>
       </fieldset>
 
       {error && <p role="alert" className="rounded-control border border-danger bg-danger-soft px-3.5 py-2.5 text-danger-text">{error}</p>}
