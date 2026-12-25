@@ -40,6 +40,7 @@ function LineAdmin() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [checking, setChecking] = useState(false);
   const load = () => setAttempt((n) => n + 1);
 
   useEffect(() => {
@@ -66,6 +67,21 @@ function LineAdmin() {
     if (!res.success) return setError(thaiError(res.message));
     setToast(done);
     load();
+  }
+
+  // ปุ่ม "ตรวจหากลุ่ม" ต้องตอบทุกครั้ง แม้ข้อมูลยังเหมือนเดิม
+  async function check() {
+    if (busy || checking) return;
+    setChecking(true);
+    setError("");
+    setToast(null);
+    const res = await api.post("adminGetLineSettings");
+    setChecking(false);
+    if (!res.success || !res.group) return setError(thaiError(res.message));
+    const next = res.group as LineGroupSettings;
+    setGroup(next);
+    setConfigured((res.configured as LineConfigured | undefined) ?? null);
+    setToast(next.detected ? "พบกลุ่มแล้ว" : "ยังไม่พบกลุ่ม — พิมพ์ในกลุ่มอีกครั้ง แล้วกดตรวจใหม่");
   }
 
   const missing = configured ? MISSING.filter(([k]) => !configured[k]).map(([, name]) => name) : [];
@@ -100,7 +116,8 @@ function LineAdmin() {
           group={group}
           busy={busy}
           error={error}
-          onRefresh={load}
+          checking={checking}
+          onRefresh={() => void check()}
           onUseDetected={(hint) => void run("adminUseDetectedLineGroup", { hint }, "ผูกกลุ่มแล้ว — กดส่งข้อความทดสอบ แล้วจึงเปิดการแจ้งเตือน")}
           onSave={(f: LineForm) => void run("adminUpdateLineSettings", { ...f }, "บันทึกการตั้งค่าแล้ว")}
           onUnlink={() => void run("adminUnlinkLineGroup", {}, "ยกเลิกการผูกกลุ่มแล้ว")}

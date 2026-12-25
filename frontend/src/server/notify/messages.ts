@@ -17,31 +17,39 @@ export function thaiDate(ymd: string): string {
 
 const remaining = (days: number) => (days < 0 ? `หมดอายุแล้ว ${-days} วัน` : days === 0 ? "หมดอายุวันนี้" : `หมดอายุอีก ${days} วัน`);
 
-export const expiryLine = (item: ItemKey, expiry: string, days: number) => `• ${ITEM_LABEL[item]} ${remaining(days)} (${thaiDate(expiry)})`;
-export const lowLine = (item: ItemKey, pct: number) => `• ${ITEM_LABEL[item]} เหลือ ${pct}%`;
+const shortDate = (ymd: string) => thaiDate(ymd).replace(/ \d{4}$/, "");
 
-export const summaryNotice = (ward: string, lines: string[]): Notice => ({ title: `⚠️ สรุปน้ำยา — ${ward}`, body: lines.join("\n") });
+export interface WardReport {
+  ward: string;
+  /** % ที่บันทึกล่าสุด ตามลำดับ ITEMS · null ทั้งแถว = ยังไม่เคยบันทึก */
+  levels: Record<ItemKey, number | null>;
+  todo: string[];
+}
+
+export const todoLine = (item: ItemKey, replace: boolean, reasons: string[]) => `→ ${replace ? "เปลี่ยน" : "เตรียม"} ${ITEM_LABEL[item]} (${reasons.join(", ")})`;
+export const expiryReason = remaining;
+export const MAINTENANCE_LINE = "→ บำรุงรักษา: Deprotein/Conditioning";
+
+const levelLine = (levels: WardReport["levels"]) =>
+  ITEMS.every((i) => levels[i] === null)
+    ? "เหลือ: ยังไม่มีข้อมูล"
+    : `เหลือ: ${ITEMS.map((i) => `${ITEM_LABEL[i]} ${levels[i] === null ? "-" : `${levels[i]}%`}`).join(" · ")}`;
+const wardBlock = (r: WardReport) => [levelLine(r.levels), ...r.todo].join("\n");
+
+// มือถือ = หอเดียว
+export const dailyNotice = (r: WardReport): Notice => ({ title: `📋 งานวันนี้ — ${r.ward}`, body: wardBlock(r) });
+// กลุ่มไลน์ Lab = ทุกหอในข้อความเดียว
+export const labDailyNotice = (today: string, reports: WardReport[]): Notice => ({
+  title: `📋 งานวันนี้ ${shortDate(today)}`,
+  body: reports.map((r) => `\n▪️ ${r.ward}\n${wardBlock(r)}`).join("\n"),
+});
 export const qcNotice = (ward: string, expiry: string, days: number): Notice => ({
   title: `🔴 QC ${remaining(days)} — ${ward}`,
   body: `วันหมดอายุ ${thaiDate(expiry)} กรุณาเตรียมขวดใหม่`,
 });
-export const maintenanceNotice = (ward: string): Notice => ({
-  title: `🔧 วันนี้มีนัดบำรุงรักษา — ${ward}`,
-  body: "กรุณาทำ Deprotein / Conditioning แล้วบันทึกในระบบ",
-});
-
-// ข้อความรวมทุกหอสำหรับกลุ่มไลน์ Lab
-export const labSummaryNotice = (sections: Array<{ ward: string; lines: string[] }>): Notice => ({
-  title: "⚠️ สรุปน้ำยา",
-  body: sections.map((s) => `${s.ward}\n${s.lines.join("\n")}`).join("\n"),
-});
 export const labQcNotice = (items: Array<{ ward: string; expiry: string; days: number }>): Notice => ({
   title: "🔴 QC ใกล้หมดอายุ",
   body: [...items.map((i) => `• ${i.ward}: ${remaining(i.days)} (${thaiDate(i.expiry)})`), "กรุณาเตรียมขวดใหม่"].join("\n"),
-});
-export const labMaintenanceNotice = (wards: string[]): Notice => ({
-  title: "🔧 วันนี้มีนัดบำรุงรักษา",
-  body: [...wards.map((w) => `• ${w}`), "กรุณาทำ Deprotein / Conditioning แล้วบันทึกในระบบ"].join("\n"),
 });
 
 export const asText = (n: Notice) => `${n.title}\n${n.body}`;

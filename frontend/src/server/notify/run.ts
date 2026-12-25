@@ -5,14 +5,14 @@ import { getMaintenanceWeekForUser } from "../actions/maintenance";
 import { getWarnDaysOrDefault } from "../actions/expiry-warn";
 import type { SessionUser } from "../auth";
 import { LOW_BELOW } from "@/lib/status";
-import { asText, expiryLine, ITEMS, labMaintenanceNotice, labQcNotice, labSummaryNotice, lowLine, maintenanceNotice, qcNotice, summaryNotice, type ItemKey, type Notice } from "./messages";
+import { asText, dailyNotice, expiryReason, ITEMS, labDailyNotice, labQcNotice, MAINTENANCE_LINE, qcNotice, todoLine, type ItemKey, type Notice, type WardReport } from "./messages";
 
 /** QC ส่งข้อความเพิ่มเมื่อเหลือไม่เกินเท่านี้ (ไม่ขึ้นกับค่าในเมนู) */
 export const QC_EXTRA_DAYS = 7;
 
 export type Senders = { line: LineSender | null; push: PushSender | null };
 export type RunResult = { sent: number; failed: number };
-type Kind = "summary" | "qc7" | "maintenance";
+type Kind = "summary" | "qc7";
 
 interface Target {
   key: string;
@@ -84,73 +84,75 @@ async function sendOnce<T>(db: Db, t: Target, kind: Kind, items: T[], refOf: (it
 
 type WardStatus = { wardId: number; ward: string; row: Record<string, unknown> };
 
+// ทุกหอ แม้ยังไม่เคยบันทึกสถานะน้ำยา
 async function loadStatuses(db: Db): Promise<WardStatus[]> {
   const { rows } = await db.query(
     `SELECT w.id, btrim(w.name) AS ward, s.reagent_pct::float8 AS reagent_pct, s.wash_pct::float8 AS wash_pct, s.qc_pct::float8 AS qc_pct,
             to_char(s.reagent_expiry,'YYYY-MM-DD') AS reagent_expiry, to_char(s.wash_expiry,'YYYY-MM-DD') AS wash_expiry, to_char(s.qc_expiry,'YYYY-MM-DD') AS qc_expiry
-       FROM reagent_status s JOIN wards w ON w.id = s.ward_id WHERE w.deleted_at IS NULL ORDER BY w.id`,
+       FROM wards w LEFT JOIN reagent_status s ON s.ward_id = w.id WHERE w.deleted_at IS NULL ORDER BY w.id`,
   );
   return rows.map((r) => ({ wardId: Number(r.id), ward: String(r.ward), row: r }));
 }
 
-function review(s: WardStatus, want: { expiry: boolean; low: boolean }, days: Record<ItemKey, number>, today: string) {
-  const lines: string[] = [];
+// ชื่อหอที่มีนัดบำรุงรักษาวันนี้และยังไม่ทำ
+async function dueMaintenance(db: Db, statuses: WardStatus[], now: Date): Promise<Set<string>> {
+  const all = { wards: statuses.map((s) => s.ward) } as unknown as SessionUser;
+  const week = await getMaintenanceWeekForUser(db, all, now);
+  return new Set(week.days.find((d) => d.date === week.today)?.wards.filter((w) => w.status === "due").map((w) => w.ward));
+}
+
+function review(s: WardStatus, want: { expiry: boolean; low: boolean }, days: Record<ItemKey, number>, today: string, due: Set<string>) {
+  const report: WardReport = { ward: s.ward, levels: { reagent: null, wash: null, qc: null }, todo: [] };
   let qc: { expiry: string; left: number } | null = null;
   for (const item of ITEMS) {
+    const raw = s.row[`${item}_pct`];
+    const pct = raw === null || raw === undefined ? null : Number(raw);
+    report.levels[item] = pct;
+
+    const reasons: string[] = [];
+    let replace = false;
+    if (want.low && pct !== null && pct < LOW_BELOW) {
+      reasons.push("เหลือน้อย");
+      replace = true;
+    }
     const expiry = s.row[`${item}_expiry`] ? String(s.row[`${item}_expiry`]) : "";
     if (want.expiry && expiry) {
       const left = dayNumber(expiry) - dayNumber(today);
-      if (left <= days[item]) lines.push(expiryLine(item, expiry, left));
+      if (left <= days[item]) {
+        reasons.push(expiryReason(left));
+        if (left <= 0) replace = true;
+      }
       if (item === "qc" && left >= 0 && left <= QC_EXTRA_DAYS) qc = { expiry, left };
     }
-    const pct = s.row[`${item}_pct`];
-    if (want.low && pct !== null && pct !== undefined && Number(pct) < LOW_BELOW) lines.push(lowLine(item, Number(pct)));
+    if (reasons.length > 0) report.todo.push(todoLine(item, replace, reasons));
   }
-  return { lines, qc };
+  if (due.has(s.ward)) report.todo.push(MAINTENANCE_LINE);
+  return { report, qc };
 }
 
-// รอบ 08:00: สรุปวันละครั้ง + ข้อความ QC เพิ่มเมื่อเหลือ 0–7 วัน
+// รอบ 08:00: ข้อความประจำวัน (คงเหลือ + งานที่ต้องทำ รวมบำรุงรักษา) + ข้อความ QC เพิ่มเมื่อเหลือ 0–7 วัน
 // มือถือ = แยกตามหอของเครื่อง · กลุ่มไลน์ Lab = รวมทุกหอเป็นข้อความเดียว
 export async function runDaily(db: Db, senders: Senders, now = new Date()): Promise<RunResult> {
   const result: RunResult = { sent: 0, failed: 0 };
   const today = bangkokToday(now);
   const days = await getWarnDaysOrDefault(db, { role: "system" } as unknown as SessionUser);
   const statuses = await loadStatuses(db);
+  const due = await dueMaintenance(db, statuses, now);
 
   const lab = await loadLab(db, senders.line);
-  if (lab) {
-    const all = statuses.map((s) => ({ ...s, ...review(s, lab, days, today) }));
-    const summary = all.filter((s) => s.lines.length > 0);
-    if (summary.length > 0) await sendOnce(db, lab, "summary", [today], (ref) => ref, () => labSummaryNotice(summary), result);
-    const qc = all.flatMap((s) => (s.qc ? [{ wardId: s.wardId, ward: s.ward, expiry: s.qc.expiry, days: s.qc.left }] : []));
+  if (lab && statuses.length > 0) {
+    const all = statuses.map((s) => ({ wardId: s.wardId, ...review(s, lab, days, today, due) }));
+    await sendOnce(db, lab, "summary", [today], (ref) => ref, () => labDailyNotice(today, all.map((a) => a.report)), result);
+    const qc = all.flatMap((a) => (a.qc ? [{ wardId: a.wardId, ward: a.report.ward, expiry: a.qc.expiry, days: a.qc.left }] : []));
     await sendOnce(db, lab, "qc7", qc, (i) => `${i.wardId}:${i.expiry}`, labQcNotice, result);
   }
 
   for (const t of await loadDevices(db, senders.push)) {
     const s = statuses.find((x) => x.wardId === t.wardId);
     if (!s) continue;
-    const { lines, qc } = review(s, { expiry: true, low: true }, days, today);
-    if (lines.length > 0) await sendOnce(db, t, "summary", [today], (ref) => ref, () => summaryNotice(s.ward, lines), result);
+    const { report, qc } = review(s, { expiry: true, low: true }, days, today, due);
+    await sendOnce(db, t, "summary", [today], (ref) => ref, () => dailyNotice(report), result);
     if (qc) await sendOnce(db, t, "qc7", [qc.expiry], (ref) => ref, () => qcNotice(s.ward, qc.expiry, qc.left), result);
-  }
-  return result;
-}
-
-// รอบ 12:00: หอที่มีนัดบำรุงรักษาวันนี้และยังไม่ทำ
-export async function runMaintenance(db: Db, senders: Senders, now = new Date()): Promise<RunResult> {
-  const result: RunResult = { sent: 0, failed: 0 };
-  const { rows } = await db.query("SELECT id, btrim(name) AS name FROM wards WHERE deleted_at IS NULL ORDER BY id");
-  const all = { wards: rows.map((r) => String(r.name)) } as unknown as SessionUser;
-  const week = await getMaintenanceWeekForUser(db, all, now);
-  const due = new Set(week.days.find((d) => d.date === week.today)?.wards.filter((w) => w.status === "due").map((w) => w.ward));
-  const dueWards = rows.map((r) => ({ id: Number(r.id), name: String(r.name) })).filter((w) => due.has(w.name));
-
-  const lab = await loadLab(db, senders.line);
-  if (lab && dueWards.length > 0) await sendOnce(db, lab, "maintenance", [week.today], (ref) => ref, () => labMaintenanceNotice(dueWards.map((w) => w.name)), result);
-
-  for (const t of await loadDevices(db, senders.push)) {
-    const ward = dueWards.find((w) => w.id === t.wardId);
-    if (ward) await sendOnce(db, t, "maintenance", [week.today], (ref) => ref, () => maintenanceNotice(ward.name), result);
   }
   return result;
 }

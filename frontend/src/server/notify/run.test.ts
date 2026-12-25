@@ -6,7 +6,7 @@ import { newServerDb } from "@/test/pglite-db";
 import { seedLog, seedStatus, seedUser, seedWard } from "@/test/seed";
 import type { LineSender } from "../line/client";
 import type { PushSender } from "../push/client";
-import { runDaily, runMaintenance } from "./run";
+import { runDaily } from "./run";
 
 let pg: PGlite;
 let db: Db;
@@ -42,51 +42,76 @@ const subscribe = () =>
 const texts = (push: ReturnType<typeof line>["push"]) => push.mock.calls.map((c) => c[1]);
 
 describe("รอบ 08:00", () => {
-  it("สรุปข้อความเดียวต่อวัน: หมดอายุตามค่าในเมนู และ % ต่ำกว่า 30", async () => {
+  const run = (l: ReturnType<typeof line>, at = NOW) => runDaily(db, { line: l.sender, push: null }, at);
+  const heads = (l: ReturnType<typeof line>) => texts(l.push).map((t) => t.split("\n")[0]);
+
+  it("วันละครั้ง: บอกคงเหลือทั้ง 3 ตัว แล้วตามด้วยงานที่ต้องทำ", async () => {
     await linkLine();
     await seedStatus(db, ward, { reagent_pct: 80, wash_pct: 29, qc_pct: 30, reagent_expiry: "2026-12-17", wash_expiry: "2026-12-18", qc_expiry: "2027-06-01" });
     const l = line();
-    await runDaily(db, { line: l.sender, push: null }, NOW);
-    await runDaily(db, { line: l.sender, push: null }, NOW);
-    expect(texts(l.push)).toEqual(["⚠️ สรุปน้ำยา\nICU\n• Reagent หมดอายุอีก 7 วัน (17 ธ.ค. 2569)\n• Wash เหลือ 29%"]);
-    await runDaily(db, { line: l.sender, push: null }, NEXT);
+    await run(l);
+    await run(l);
+    expect(texts(l.push)).toEqual([
+      "📋 งานวันนี้ 10 ธ.ค.\n\n▪️ ICU\nเหลือ: Reagent 80% · Wash 29% · QC 30%\n→ เตรียม Reagent (หมดอายุอีก 7 วัน)\n→ เปลี่ยน Wash (เหลือน้อย)",
+    ]);
+    await run(l, NEXT);
     expect(l.push).toHaveBeenCalledTimes(2);
   });
 
-  it("QC เหลือ 7 วัน: อยู่ในสรุป และมีข้อความ QC เพิ่มครั้งเดียว · เปลี่ยนขวดแล้วนับใหม่", async () => {
+  it("เหลือน้อยและใกล้หมดอายุ = บรรทัดเดียว · หมดอายุแล้ว = เปลี่ยน", async () => {
+    await linkLine();
+    await seedStatus(db, ward, { reagent_pct: 10, wash_pct: 90, qc_pct: 90, reagent_expiry: "2026-12-12", wash_expiry: "2026-12-08" });
+    const l = line();
+    await run(l);
+    expect(texts(l.push)[0]).toContain("→ เปลี่ยน Reagent (เหลือน้อย, หมดอายุอีก 2 วัน)\n→ เปลี่ยน Wash (หมดอายุแล้ว 2 วัน)");
+  });
+
+  it("QC เหลือ 7 วัน: อยู่ในข้อความประจำวัน และมีข้อความ QC แยกครั้งเดียว · เปลี่ยนขวดแล้วนับใหม่", async () => {
     await linkLine();
     await seedStatus(db, ward, { qc_expiry: "2026-12-17" });
     const l = line();
-    const run = (at: Date) => runDaily(db, { line: l.sender, push: null }, at);
-    await run(NOW);
-    expect(texts(l.push).map((t) => t.split("\n")[0])).toEqual(["⚠️ สรุปน้ำยา", "🔴 QC ใกล้หมดอายุ"]);
-    await run(NEXT);
-    expect(texts(l.push).filter((t) => t.startsWith("🔴"))).toHaveLength(1);
+    await run(l);
+    expect(heads(l)).toEqual(["📋 งานวันนี้ 10 ธ.ค.", "🔴 QC ใกล้หมดอายุ"]);
+    expect(texts(l.push)[0]).toContain("→ เตรียม QC (หมดอายุอีก 7 วัน)");
+    await run(l, NEXT);
+    expect(heads(l).filter((t) => t.startsWith("🔴"))).toHaveLength(1);
     await pg.query("UPDATE reagent_status SET qc_expiry = '2026-12-12'");
-    await run(NEXT);
-    expect(texts(l.push).filter((t) => t.startsWith("🔴"))).toHaveLength(2);
+    await run(l, new Date("2026-12-12T01:00:00.000Z"));
+    expect(heads(l).filter((t) => t.startsWith("🔴"))).toHaveLength(2);
   });
 
-  it("ค่าในเมนู 14 วัน: สรุปมี QC แต่ยังไม่ส่งข้อความเพิ่มจนเหลือ 7 วัน", async () => {
+  it("ค่าในเมนู 14 วัน: ข้อความประจำวันมี QC แต่ยังไม่ส่งข้อความแยกจนเหลือ 7 วัน", async () => {
     await pg.query("INSERT INTO expiry_warn_settings (request_id, reagent_days, wash_days, qc_days, actor_user_id) VALUES ('00000000-0000-4000-8000-000000000001',7,7,14,$1)", [user]);
     await linkLine();
     await seedStatus(db, ward, { qc_expiry: "2026-12-20" });
     const l = line();
-    await runDaily(db, { line: l.sender, push: null }, NOW);
-    expect(texts(l.push).map((t) => t.split("\n")[0])).toEqual(["⚠️ สรุปน้ำยา"]);
+    await run(l);
+    expect(heads(l)).toEqual(["📋 งานวันนี้ 10 ธ.ค."]);
+    expect(texts(l.push)[0]).toContain("→ เตรียม QC (หมดอายุอีก 10 วัน)");
+  });
+
+  it("นัดบำรุงรักษาอยู่ในข้อความประจำวัน · ทำแล้วไม่ขึ้น", async () => {
+    await linkLine();
+    await pg.query("INSERT INTO maintenance_schedule (request_id, ward_id, weekdays, actor_user_id, created_at) VALUES ('00000000-0000-4000-8000-000000000002',$1,'{4,5}',$2,'2026-12-01T00:00:00Z')", [ward, user]);
+    const l = line();
+    await run(l);
+    expect(texts(l.push)[0]).toContain("→ บำรุงรักษา: Deprotein/Conditioning");
+    await seedLog(db, ward, { occurred_at: "2026-12-11T00:30:00Z", deprotein: true });
+    await run(l, NEXT);
+    expect(texts(l.push)[1]).not.toContain("บำรุงรักษา");
   });
 
   it("ส่งทั้งสองช่องทาง กันซ้ำแยกกัน: LINE ล่มไม่กระทบ push และรอบหน้าลองใหม่", async () => {
     await linkLine();
     await subscribe();
-    await seedStatus(db, ward, { wash_pct: 5 });
+    await seedStatus(db, ward, { reagent_pct: 60, wash_pct: 5, qc_pct: 70 });
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const p = pwa();
     expect(await runDaily(db, { line: line(true).sender, push: p.sender }, NOW)).toEqual({ sent: 1, failed: 1 });
     const l = line();
     expect(await runDaily(db, { line: l.sender, push: p.sender }, NOW)).toEqual({ sent: 1, failed: 0 });
     expect(p.push).toHaveBeenCalledTimes(1);
-    expect(p.push.mock.calls[0][1]).toEqual({ title: "⚠️ สรุปน้ำยา — ICU", body: "• Wash เหลือ 5%", url: "/dashboard" });
+    expect(p.push.mock.calls[0][1]).toEqual({ title: "📋 งานวันนี้ — ICU", body: "เหลือ: Reagent 60% · Wash 5% · QC 70%\n→ เปลี่ยน Wash (เหลือน้อย)", url: "/dashboard" });
   });
 
   it("เครื่องยกเลิกแล้ว (gone) ถูกปิด และผู้ใช้ที่ถูกปิดบัญชีไม่ได้รับ", async () => {
@@ -111,25 +136,27 @@ describe("รอบ 08:00", () => {
     expect(p.push).not.toHaveBeenCalled();
   });
 
-  it("ปิดเรื่องของ LINE แล้วไม่ส่ง และหอที่ไม่มีอะไรต้องแจ้งไม่ส่ง", async () => {
+  it("ปิดทั้งสองเรื่องของ LINE: ยังส่งคงเหลือ แต่ไม่มีบรรทัดงานและไม่มีข้อความ QC", async () => {
     await linkLine(false, false);
     await seedStatus(db, ward, { wash_pct: 5, qc_expiry: "2026-12-11" });
     const l = line();
-    expect(await runDaily(db, { line: l.sender, push: null }, NOW)).toEqual({ sent: 0, failed: 0 });
-    expect(l.push).not.toHaveBeenCalled();
+    await run(l);
+    expect(l.push).toHaveBeenCalledTimes(1);
+    expect(texts(l.push)[0]).not.toContain("→");
   });
 });
 
 describe("กลุ่ม Lab รับรวมทุกหอ", () => {
-  it("สองหอ = สรุปข้อความเดียว และข้อความ QC เดียว · หอที่เพิ่งถึง 7 วันทีหลังได้ข้อความเฉพาะของตัวเอง", async () => {
+  it("ทุกหออยู่ในข้อความเดียว แม้ไม่มีงานหรือยังไม่มีข้อมูล · หอที่เพิ่งถึง 7 วันได้ข้อความ QC ของตัวเอง", async () => {
     await linkLine();
     const or = await seedWard(db, "OR");
-    await seedStatus(db, ward, { qc_expiry: "2026-12-15" });
-    await seedStatus(db, or, { wash_pct: 20, qc_expiry: "2026-12-18" });
+    await seedWard(db, "NICU");
+    await seedStatus(db, ward, { reagent_pct: 90, wash_pct: 88, qc_pct: 75, qc_expiry: "2026-12-15" });
+    await seedStatus(db, or, { reagent_pct: 62, wash_pct: 55, qc_pct: 40, qc_expiry: "2026-12-18" });
     const l = line();
     await runDaily(db, { line: l.sender, push: null }, NOW);
     expect(texts(l.push)).toEqual([
-      "⚠️ สรุปน้ำยา\nICU\n• QC หมดอายุอีก 5 วัน (15 ธ.ค. 2569)\nOR\n• Wash เหลือ 20%",
+      "📋 งานวันนี้ 10 ธ.ค.\n\n▪️ ICU\nเหลือ: Reagent 90% · Wash 88% · QC 75%\n→ เตรียม QC (หมดอายุอีก 5 วัน)\n\n▪️ OR\nเหลือ: Reagent 62% · Wash 55% · QC 40%\n\n▪️ NICU\nเหลือ: ยังไม่มีข้อมูล",
       "🔴 QC ใกล้หมดอายุ\n• ICU: หมดอายุอีก 5 วัน (15 ธ.ค. 2569)\nกรุณาเตรียมขวดใหม่",
     ]);
     l.push.mockClear();
@@ -143,31 +170,6 @@ describe("กลุ่ม Lab รับรวมทุกหอ", () => {
     await seedStatus(db, ward, { wash_pct: 5 });
     const l = line();
     await runDaily(db, { line: l.sender, push: null }, NOW);
-    expect(l.push).not.toHaveBeenCalled();
-  });
-});
-
-describe("รอบ 12:00", () => {
-  const NOON = new Date("2026-12-10T05:00:00.000Z"); // พฤหัสบดี
-  const schedule = () =>
-    pg.query("INSERT INTO maintenance_schedule (request_id, ward_id, weekdays, actor_user_id, created_at) VALUES ('00000000-0000-4000-8000-000000000002',$1,'{4}',$2,'2026-12-01T00:00:00Z')", [ward, user]);
-
-  it("มีนัดและยังไม่ทำ = ส่งครั้งเดียว", async () => {
-    await linkLine();
-    await schedule();
-    const l = line();
-    await runMaintenance(db, { line: l.sender, push: null }, NOON);
-    await runMaintenance(db, { line: l.sender, push: null }, NOON);
-    expect(texts(l.push)).toEqual(["🔧 วันนี้มีนัดบำรุงรักษา\n• ICU\nกรุณาทำ Deprotein / Conditioning แล้วบันทึกในระบบ"]);
-  });
-
-  it("ทำแล้ว หรือไม่มีนัด = ไม่ส่ง", async () => {
-    await linkLine();
-    const l = line();
-    await runMaintenance(db, { line: l.sender, push: null }, NOON);
-    await schedule();
-    await seedLog(db, ward, { occurred_at: "2026-12-10T02:00:00Z", deprotein: true });
-    await runMaintenance(db, { line: l.sender, push: null }, NOON);
     expect(l.push).not.toHaveBeenCalled();
   });
 });
