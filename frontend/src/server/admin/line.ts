@@ -116,7 +116,7 @@ export async function adminSendLineSummary(db: Db, actor: SessionUser, sender: L
   const notice = await buildLabSummary(db, { expiry: r.notify_expiry === true, low: r.notify_low === true });
   if (!notice) throw new RpcError("No wards to report");
   try {
-    await sender.push(String(r.group_id), asText(notice));
+    await sender.push(String(r.group_id), notice.card ?? asText(notice));
   } catch {
     throw new RpcError("Line send failed");
   }

@@ -226,7 +226,7 @@ describe("adminSendLineSummary", () => {
     await adminSendLineSummary(db, a.user, sender);
     expect(push).toHaveBeenCalledTimes(2);
     expect(push.mock.calls[0][0]).toBe(gid(1));
-    expect(push.mock.calls[0][1]).toContain("ICU");
+    expect(JSON.stringify(push.mock.calls[0][1])).toContain('"text":"ICU"');
     expect((await pg.query("SELECT * FROM notify_sent")).rows).toHaveLength(0);
   });
   it("ยังไม่ผูก / ไม่มี token / ส่งไม่สำเร็จ", async () => {
