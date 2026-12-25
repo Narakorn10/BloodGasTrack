@@ -106,6 +106,17 @@ describe("แจ้งเตือนผ่านไลน์ (ตั้งค�
     await waitFor(() => expect(calls("adminUnlinkLineGroup")).toHaveLength(1));
   });
 
+  it("ส่งสรุปวันนี้เข้ากลุ่ม ต้องยืนยันก่อน", async () => {
+    server();
+    const u = userEvent.setup();
+    renderPage();
+    const c = await card();
+    await u.click(c.getByRole("button", { name: "ส่งสรุปวันนี้เข้ากลุ่ม" }));
+    expect(calls("adminSendLineSummary")).toHaveLength(0);
+    await u.click(c.getByRole("button", { name: "ยืนยันส่งสรุป" }));
+    await waitFor(() => expect(calls("adminSendLineSummary")).toHaveLength(1));
+  });
+
   it("เซิร์ฟเวอร์ปฏิเสธ → ข้อความไทย", async () => {
     server({ overrides: { adminSendLineTest: () => ({ success: false, message: "Line send failed" }) } });
     const u = userEvent.setup();

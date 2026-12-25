@@ -13,7 +13,7 @@ import { adminSetExpiryWarnDays } from "./admin/expiry-warn";
 import { logoutSession } from "./actions/logout";
 import { changePasswordForUser } from "./actions/change-password";
 import { adminCreateWard, adminListWards, adminRenameWard, adminSetWardActive } from "./admin/wards";
-import { adminGetLineSettings, adminSendLineTest, adminUnlinkLineGroup, adminUpdateLineSettings, adminUseDetectedLineGroup } from "./admin/line";
+import { adminGetLineSettings, adminSendLineSummary, adminSendLineTest, adminUnlinkLineGroup, adminUpdateLineSettings, adminUseDetectedLineGroup } from "./admin/line";
 import { getPushState, removePushSubscription, savePushSubscription, sendPushTest } from "./notify/subscriptions";
 import { adminCreateUser, adminListUsers, adminResetPassword, adminSetUserActive, adminUpdateUser } from "./admin/users";
 
@@ -26,7 +26,7 @@ const AUTH_ACTIONS = new Set(["saveRecord", "saveServiceReport", "getLogs", "get
   "adminListWards", "adminCreateWard", "adminRenameWard", "adminSetWardActive",
   "getMaintenanceWeek", "adminListMaintenanceSchedule", "adminSetMaintenanceSchedule",
   "getExpiryWarnDays", "adminSetExpiryWarnDays",
-  "adminGetLineSettings", "adminUpdateLineSettings", "adminUseDetectedLineGroup", "adminUnlinkLineGroup", "adminSendLineTest",
+  "adminGetLineSettings", "adminUpdateLineSettings", "adminUseDetectedLineGroup", "adminUnlinkLineGroup", "adminSendLineTest", "adminSendLineSummary",
   "getPushState", "savePushSubscription", "removePushSubscription", "sendPushTest"]);
 
 // session ที่ต้องเปลี่ยนรหัสก่อน (รหัสชั่วคราว) เรียกได้แค่ action เหล่านี้
@@ -65,6 +65,7 @@ const handlers: Record<string, Handler> = {
   adminUseDetectedLineGroup: (db, user, body) => adminUseDetectedLineGroup(db, user, body),
   adminUnlinkLineGroup: (db, user, body) => adminUnlinkLineGroup(db, user, body),
   adminSendLineTest: (db, user) => adminSendLineTest(db, user),
+  adminSendLineSummary: (db, user) => adminSendLineSummary(db, user),
   getPushState: (db, user, body) => getPushState(db, user, body),
   savePushSubscription: (db, user, body) => savePushSubscription(db, user, body),
   removePushSubscription: (db, user, body) => removePushSubscription(db, user, body),

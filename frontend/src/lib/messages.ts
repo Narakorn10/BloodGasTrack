@@ -59,6 +59,7 @@ const EXACT: Record<string, string> = {
 
   // แจ้งเตือนผ่านไลน์บอท
   "Line group not linked": "ยังไม่ได้ผูกกลุ่มไลน์",
+  "No wards to report": "ยังไม่มีหอให้สรุป",
   "Line group changed": "กลุ่มที่พบเปลี่ยนไป กดตรวจหากลุ่มอีกครั้ง",
   "Invalid setting value": "ค่าที่ตั้งไม่ถูกต้อง กรุณาตรวจตัวเลขอีกครั้ง",
   "Line is not configured": "เซิร์ฟเวอร์ยังไม่ได้ตั้งค่าบอทไลน์ (ต้องตั้ง LINE_CHANNEL_ACCESS_TOKEN)",

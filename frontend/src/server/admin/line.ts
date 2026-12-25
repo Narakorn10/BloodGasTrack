@@ -2,7 +2,8 @@ import type { Db, Queryable } from "../db";
 import type { SessionUser } from "../auth";
 import { RpcError } from "../errors";
 import { getLineSender, type LineSender } from "../line/client";
-import { TEST_MESSAGE } from "../notify/messages";
+import { asText, TEST_MESSAGE } from "../notify/messages";
+import { buildLabSummary } from "../notify/run";
 import { normalizeRequestId, requireAdmin, withAdminTx } from "./guard";
 import { writeAdminAudit, type AdminAuditAction, type AdminAuditChange } from "./audit";
 import type { LineGroupSettings } from "@/lib/settingsTypes";
@@ -100,6 +101,22 @@ export async function adminSendLineTest(db: Db, actor: SessionUser, sender: Line
   if (!sender) throw new RpcError("Line is not configured");
   try {
     await sender.push(String(r.group_id), TEST_MESSAGE("กลุ่ม Lab"));
+  } catch {
+    throw new RpcError("Line send failed");
+  }
+  return { success: true as const };
+}
+
+// ส่งสรุปข้อมูลจริงของตอนนี้เข้ากลุ่มทันที (ไม่เปลี่ยนข้อมูลใด ๆ จึงไม่ลง admin_audit)
+export async function adminSendLineSummary(db: Db, actor: SessionUser, sender: LineSender | null = getLineSender()) {
+  requireAdmin(actor);
+  const r = await loadRow(db);
+  if (!r?.group_id) throw new RpcError("Line group not linked");
+  if (!sender) throw new RpcError("Line is not configured");
+  const notice = await buildLabSummary(db, { expiry: r.notify_expiry === true, low: r.notify_low === true });
+  if (!notice) throw new RpcError("No wards to report");
+  try {
+    await sender.push(String(r.group_id), asText(notice));
   } catch {
     throw new RpcError("Line send failed");
   }

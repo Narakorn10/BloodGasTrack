@@ -122,6 +122,7 @@ function LineAdmin() {
           onSave={(f: LineForm) => void run("adminUpdateLineSettings", { ...f }, "บันทึกการตั้งค่าแล้ว")}
           onUnlink={() => void run("adminUnlinkLineGroup", {}, "ยกเลิกการผูกกลุ่มแล้ว")}
           onTest={() => void run("adminSendLineTest", {}, "ส่งข้อความทดสอบแล้ว")}
+          onSendSummary={() => void run("adminSendLineSummary", {}, "ส่งสรุปเข้ากลุ่มแล้ว")}
         />
       )}
       {toast && <Toast message={toast} onClose={() => setToast(null)} />}

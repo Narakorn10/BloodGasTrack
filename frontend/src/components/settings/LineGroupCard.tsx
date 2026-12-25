@@ -16,15 +16,17 @@ interface Props {
   onSave: (form: LineForm) => void;
   onUnlink: () => void;
   onTest: () => void;
+  onSendSummary: () => void;
 }
 
 const WEBHOOK_PATH = "/api/line/webhook";
 
-export function LineGroupCard({ group, busy, checking, error, onRefresh, onUseDetected, onSave, onUnlink, onTest }: Props) {
+export function LineGroupCard({ group, busy, checking, error, onRefresh, onUseDetected, onSave, onUnlink, onTest, onSendSummary }: Props) {
   const [enabled, setEnabled] = useState(group.enabled);
   const [notifyExpiry, setNotifyExpiry] = useState(group.notifyExpiry);
   const [notifyLow, setNotifyLow] = useState(group.notifyLow);
   const [confirmUnlink, setConfirmUnlink] = useState(false);
+  const [confirmSummary, setConfirmSummary] = useState(false);
   const { detected } = group;
 
   return (
@@ -82,9 +84,20 @@ export function LineGroupCard({ group, busy, checking, error, onRefresh, onUseDe
         </div>
       )}
 
+      {confirmSummary && (
+        <div className="flex flex-col gap-3 rounded-control border border-border p-3.5">
+          <p>ส่งน้ำยาคงเหลือและงานที่ต้องทำของทุกหอเข้ากลุ่มเดี๋ยวนี้</p>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={busy} onClick={() => { setConfirmSummary(false); onSendSummary(); }}>ยืนยันส่งสรุป</Button>
+            <Button variant="secondary" onClick={() => setConfirmSummary(false)}>ไม่ส่ง</Button>
+          </div>
+        </div>
+      )}
+
       <div className="flex flex-wrap gap-2">
         <Button onClick={() => onSave({ enabled, notifyExpiry, notifyLow })} disabled={busy}>บันทึกการตั้งค่า</Button>
         {group.linked && <Button variant="secondary" onClick={onTest} disabled={busy}>ส่งข้อความทดสอบ</Button>}
+        {group.linked && !confirmSummary && <Button variant="secondary" onClick={() => setConfirmSummary(true)} disabled={busy}>ส่งสรุปวันนี้เข้ากลุ่ม</Button>}
         {group.linked && !confirmUnlink && <Button variant="danger" onClick={() => setConfirmUnlink(true)} disabled={busy}>ยกเลิกการผูกกลุ่ม</Button>}
       </div>
     </section>
